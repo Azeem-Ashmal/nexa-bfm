@@ -1,0 +1,147 @@
+/**
+ * Will it work in the real world? Plain language for owners, advice that can be checked, messy and large
+ * real inputs, and what a regulator asks: reasons for every default chance, and the same answer every time.
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { analyse, defaultAsOf, fingerprint, JARGON, reviewAdvice, explainDefault, checkInput, recomputeBalances } from '../engine/index.js';
+import { buildModel } from '../engine/model.js';
+import { classify } from '../engine/history.js';
+import { addDays, toDay } from '../engine/dates.js';
+import type { CustomerData, StatementLine } from '../engine/types.js';
+
+const IDS = ['pharmacy', 'restaurant', 'grocer', 'bakery', 'distributor', 'workshop', 'coffee'];
+const load = (id: string) => JSON.parse(readFileSync(`data/${id}.json`, 'utf8')) as CustomerData;
+const fast = { paths: 400, planPaths: 200, withStress: false, withCalibration: false } as const;
+
+function noBadNumbers(x: unknown, path = ''): void {
+  if (typeof x === 'number') assert.ok(Number.isFinite(x), `not a finite number at ${path}`);
+  else if (Array.isArray(x)) x.forEach((v, i) => noBadNumbers(v, `${path}[${i}]`));
+  else if (x && typeof x === 'object') for (const [k, v] of Object.entries(x)) if (k !== 'history') noBadNumbers(v, `${path}.${k}`);
+}
+
+test('owner brief: plain words, short sentences, how / when / what for every business', () => {
+  for (const id of IDS) {
+    const d = load(id);
+    const a = analyse(d, defaultAsOf(d), fast);
+    const text = [a.brief.headline, ...a.brief.points.map((p) => p.text)].join(' ');
+    for (const w of JARGON) assert.ok(!new RegExp(`\\b${w.trim().replace(/[-]/g, '\\-')}\\b`, 'i').test(text), `${id}: brief uses "${w}"`);
+    for (const s of text.split(/(?<=[.!?])\s+/)) assert.ok(s.split(/\s+/).length <= 45, `${id}: long sentence: ${s}`);
+    const kinds = new Set(a.brief.points.map((p) => p.kind));
+    for (const k of ['now', 'watch', 'check', 'borrow'] as const) assert.ok(kinds.has(k), `${id}: no "${k}" point`);
+    assert.ok(!/NaN|undefined|null|Infinity/.test(text), `${id}: ${text}`);
+  }
+});
+
+test('owner brief still speaks plainly when there is too little data', () => {
+  const d = load('bakery');
+  const cut = toDay(addDays(defaultAsOf(d), -0));
+  const first = d.lines[0]!.date;
+  const short = { ...d, lines: d.lines.filter((l) => l.date < addDays(first, 60)), periods: d.periods.map((p) => ({ ...p, to: addDays(first, 59) })) };
+  const a = analyse(short, addDays(first, 60), fast);
+  void cut;
+  assert.equal(a.forecast, null);
+  assert.ok(a.brief.headline.length > 10 && a.brief.points.length >= 1);
+});
+
+/** The owner cuts drawings by 30% from a given day; balances follow. */
+function cutDrawings(d: CustomerData, from: number, cut: number): CustomerData {
+  const lines = d.lines.map((l) => (toDay(l.date) >= from && l.moneyOut > 0 && classify(l) === 'owner' ? { ...l, moneyOut: l.moneyOut * (1 - cut) } : l));
+  return { ...d, lines: recomputeBalances(lines) };
+}
+
+test('advice follow-up: a 30% cut in drawings is found, and the result lands where the forecast said', () => {
+  for (const id of ['bakery', 'grocer', 'pharmacy']) {
+    const d = load(id);
+    const now = toDay(defaultAsOf(d));
+    const then = now - 112;
+    const changed = cutDrawings(d, then, 0.3);
+    const r = reviewAdvice(changed, then, now, { paths: 600 })!;
+    assert.ok(r, `${id}: no review`);
+    const dr = r.adopted.find((x) => x.id === 'drawings');
+    assert.ok(dr && Math.abs(dr.size - 0.3) < 0.08, `${id}: drawings cut read as ${dr?.size}`);
+    assert.ok(r.effectForecast > 0);
+    assert.notEqual(r.verdict, 'worse than forecast', `${id}: ${r.note}`);
+    // and on the untouched statements, no drawings change is claimed
+    const plain = reviewAdvice(d, then, now, { paths: 300 })!;
+    assert.ok(!plain.adopted.some((x) => x.id === 'drawings'), `${id}: claimed a drawings change that was not made`);
+  }
+});
+
+test('messy inputs: unreadable lines are set aside and reported, never crash or leak NaN', () => {
+  const d = load('grocer');
+  const lines: StatementLine[] = d.lines.map((l) => ({ ...l }));
+  lines[10] = { ...lines[10]!, moneyIn: NaN, moneyOut: NaN };
+  lines[20] = { ...lines[20]!, date: '2026-13-45' as never };
+  lines[30] = { ...lines[30]!, moneyIn: -500, moneyOut: 0 };
+  lines[40] = { ...lines[40]!, balance: NaN };
+  lines[50] = { ...lines[50]!, moneyIn: 100, moneyOut: 100 };
+  lines[60] = { ...lines[60]!, marks: undefined as never, label: undefined as never };
+  lines.push({ ...lines[70]!, account: 'SA-UNKNOWN', moneyIn: 5000, moneyOut: 0 });
+  // shuffled order
+  for (let i = lines.length - 1; i > 0; i--) { const j = (i * 7919) % (i + 1); [lines[i], lines[j]] = [lines[j]!, lines[i]!]; }
+  const messy = { ...d, lines, customer: { ...d.customer, overdraftLimit: NaN } };
+  const a = analyse(messy, defaultAsOf(d), fast);
+  const codes = a.audit.inputCheck.problems.map((p) => p.code);
+  for (const c of ['bad-amount', 'bad-date', 'negative-amount', 'balance-filled', 'both-sides', 'unsorted', 'no-period', 'overdraft-limit']) assert.ok(codes.includes(c), `missing check ${c}: ${codes}`);
+  assert.ok(a.forecast, 'still forecasts');
+  noBadNumbers({ ...a, drivers: undefined });
+});
+
+test('empty and broken inputs give a plain "cannot forecast", not a crash', () => {
+  const d = load('bakery');
+  for (const bad of [
+    { ...d, lines: [] },
+    { ...d, lines: [], periods: [] },
+    { ...d, periods: [] },
+    { ...d, lines: d.lines.slice(0, 5) },
+  ]) {
+    const a = analyse(bad as CustomerData, defaultAsOf(d), fast);
+    assert.equal(a.forecast, null);
+    assert.ok(a.noForecastReason && a.brief.headline);
+  }
+});
+
+test('a large real-size file (150,000 lines) runs and gives the same answer as the same money in fewer lines', () => {
+  const d = load('grocer');
+  // every line split into many smaller lines on the same day: same money, far more lines
+  const big: StatementLine[] = [];
+  for (const l of d.lines) {
+    const n = l.moneyIn > 0 && classify(l) === 'inflow' ? 170 : 1;
+    // each piece's balance steps up to the original line's balance, so breaks in the real statement stay as they are
+    for (let k = 0; k < n; k++) {
+      big.push({ ...l, moneyIn: l.moneyIn / n, moneyOut: l.moneyOut / n, balance: l.balance - ((n - 1 - k) * (l.moneyIn - l.moneyOut)) / n, counterparty: n > 1 ? '' : l.counterparty });
+    }
+  }
+  assert.ok(big.length > 150_000, `${big.length} lines`);
+  void recomputeBalances;
+  const bigData = { ...d, lines: big };
+  const t0 = Date.now();
+  const m = buildModel(checkInput(bigData).data, toDay(defaultAsOf(d)));
+  const ms = Date.now() - t0;
+  const m0 = buildModel(d, toDay(defaultAsOf(d)));
+  assert.ok(Math.abs(m.cash0 - m0.cash0) < 1);
+  assert.ok(Math.abs(m.baseDaily - m0.baseDaily) / m0.baseDaily < 0.03, `${m.baseDaily} vs ${m0.baseDaily}`);
+  assert.ok(ms < 20_000, `${ms} ms`);
+});
+
+test('regulator: reasons are listed for a risky business, largest first, none for a safe one', () => {
+  const risky = buildModel(load('distributor'), toDay('2026-12-01'));
+  const e = explainDefault(risky, null, { paths: 300 });
+  assert.ok(e.reasons.length >= 2, JSON.stringify(e));
+  for (let i = 1; i < e.reasons.length; i++) assert.ok(e.reasons[i - 1]!.pdDrop >= e.reasons[i]!.pdDrop);
+  for (const r of e.reasons) assert.ok(r.pdDrop >= 0 && r.pdDrop <= e.pd12m + 1e-9 && r.text.length > 10);
+  const safe = explainDefault(buildModel(load('coffee'), toDay('2026-12-01')), null, { paths: 300 });
+  assert.equal(safe.reasons.length, 0);
+});
+
+test('regulator: the same inputs always give the same answer, and the fingerprint ties result to data', () => {
+  const d = load('restaurant');
+  const a1 = analyse(d, defaultAsOf(d), fast), a2 = analyse(d, defaultAsOf(d), fast);
+  assert.equal(JSON.stringify(a1), JSON.stringify(a2));
+  assert.equal(a1.audit.inputHash, fingerprint(d));
+  const changed = { ...d, lines: d.lines.map((l, i) => (i === 100 ? { ...l, moneyIn: l.moneyIn + 1 } : l)) };
+  assert.notEqual(fingerprint(changed), a1.audit.inputHash);
+  assert.ok(Object.keys(a1.audit.assumptions).length >= 10);
+});

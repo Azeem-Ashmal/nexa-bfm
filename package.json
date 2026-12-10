@@ -1,0 +1,27 @@
+{
+  "name": "nexa-bfm",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Business financial management for Nexa: where a business stands, where its cash is heading, and what a loan would do to it.",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "generate": "node dist/data/generate.js",
+    "analyse": "node dist/cli.js",
+    "backtest": "node dist/backtest.js",
+    "shocktest": "node dist/shocktest.js",
+    "portfolio": "node dist/portfolio.js",
+    "report": "node dist/report.js",
+    "nexacal": "node dist/nexacal.js",
+    "audit": "node dist/audit.js",
+    "test": "node --test dist/tests/",
+    "serve": "node server.mjs",
+    "site": "node build-site.mjs",
+    "serve:site": "node server.mjs --site",
+    "all": "npm run build && npm run generate && npm test && npm run backtest && npm run shocktest && npm run portfolio && npm run nexacal && npm run analyse && npm run report && npm run audit"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.0"
+  }
+}

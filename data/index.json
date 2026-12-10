@@ -1,0 +1,58 @@
+[
+ {
+  "id": "pharmacy",
+  "name": "Al Shifa Pharmacy",
+  "industryLine": "Pharmacies and drug stores",
+  "city": "Riyadh",
+  "asOf": "2026-12-01",
+  "lines": 1372
+ },
+ {
+  "id": "restaurant",
+  "name": "Bait Al Mandi Restaurant",
+  "industryLine": "Full-Service Restaurants",
+  "city": "Jeddah",
+  "asOf": "2026-12-01",
+  "lines": 1549
+ },
+ {
+  "id": "grocer",
+  "name": "Al Baraka Market",
+  "industryLine": "Grocery Stores, Supermarkets",
+  "city": "Dammam",
+  "asOf": "2026-12-01",
+  "lines": 1477
+ },
+ {
+  "id": "bakery",
+  "name": "Golden Crust Bakery",
+  "industryLine": "Bakeries",
+  "city": "Riyadh",
+  "asOf": "2026-12-01",
+  "lines": 1327
+ },
+ {
+  "id": "distributor",
+  "name": "Noor Trading & Distribution",
+  "industryLine": "Wholesale",
+  "city": "Riyadh",
+  "asOf": "2026-12-01",
+  "lines": 1018
+ },
+ {
+  "id": "workshop",
+  "name": "Speed Fix Auto Service",
+  "industryLine": "Automotive Repair Shops",
+  "city": "Dammam",
+  "asOf": "2026-12-01",
+  "lines": 1382
+ },
+ {
+  "id": "coffee",
+  "name": "Brew Lab Coffee",
+  "industryLine": "Coffee Shops",
+  "city": "Riyadh",
+  "asOf": "2026-12-01",
+  "lines": 1219
+ }
+]

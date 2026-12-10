@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Nexa BFM — forward and backward</title>
+  <link rel="stylesheet" href="web/app.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">Nexa <b>BFM</b></div>
+    <label class="picker">Business
+      <select id="business"></select>
+    </label>
+    <label class="picker" title="Stand on a past date: the model sees only what was known then">As of
+      <input id="asofDate" type="date">
+    </label>
+    <div id="asof" class="asof"></div>
+  </header>
+  <nav class="tabs" id="tabs">
+    <button data-tab="stand" class="on">Where you stand</button>
+    <button data-tab="weeks">Next 13 weeks</button>
+    <button data-tab="loan">Taking a loan</button>
+    <button data-tab="long">The long run</button>
+    <button data-tab="stress">Stress test</button>
+    <button data-tab="lender">Lender's view</button>
+    <button data-tab="change">What to change</button>
+  </nav>
+  <main id="main"><p class="busy">Working out the numbers…</p></main>
+  <footer class="foot" id="foot"></footer>
+  <script type="module" src="dist/web/app.js"></script>
+</body>
+</html>
