@@ -51,7 +51,7 @@ interface Spec {
   missingMonths: string[];
   missingVatPeriodEnds: string[];
   unpaidVatPeriodEnds: string[];
-  extras?: (g: Gen) => void;
+  extras?: (g: Gen, end: number) => void;
 }
 
 interface RawLine { day: number; account: string; description: string; counterparty: string; amount: number; label: Label; marks: Mark[] }
@@ -77,21 +77,62 @@ function previousBusinessDay(d: number): number {
   return x;
 }
 
-function build(spec: Spec): CustomerData {
+/**
+ * Ways the proof harness (src/proof.ts) bends the generator to test the engine outside its own assumptions.
+ * 'base' is the generator as the sample businesses use it.
+ */
+export type Variant = 'base' | 'fatTails' | 'randomWalk' | 'recentBreak' | 'payerLoss';
+
+export interface BuildOptions {
+  /**
+   * Known ground truth: from day `from` on, every random draw comes from a second generator seeded with
+   * `seed`. The history before `from` is the same for every seed, so many seeds give many possible
+   * futures of one business drawn from its true process (the oracle the engine is scored against).
+   */
+  fork?: { from: number; seed: string };
+  /** Last day generated (default END) and the day VAT returns are known to (default AS_OF). */
+  end?: string;
+  asOf?: string;
+  variant?: Variant;
+}
+
+/** Student-t with 3 degrees of freedom, scaled to unit variance. */
+function studentT3(r: Rng): number {
+  const z = r.normal();
+  const chi = r.normal() ** 2 + r.normal() ** 2 + r.normal() ** 2;
+  return z / Math.sqrt(chi / 3) / Math.sqrt(3);
+}
+
+export function build(spec: Spec, o: BuildOptions = {}): CustomerData {
   const rng = new Rng(`generate|${spec.id}`);
+  const future = o.fork ? new Rng(`generate|${spec.id}|future|${o.fork.seed}`) : null;
+  /** The generator for day d: the business's own before the fork, the future's own from it on. */
+  const R = (d: number) => (future && d >= o.fork!.from ? future : rng);
+  const variant = o.variant ?? 'base';
+  const endDate = o.end ?? END, asOfDate = o.asOf ?? AS_OF;
   const g = new Gen(spec);
-  const a = toDay(START), b = toDay(END);
+  const a = toDay(START), b = toDay(endDate);
   const sales = new Map<number, number>();
 
   // ---- sales, day by day
-  let shock = 0;
+  let shock = 0, walk = 0;
+  const breakFrom = variant === 'recentBreak' && o.fork ? o.fork.from - 42 : Infinity;
   for (let d = a; d <= b; d++) {
-    if ((d - a) % 7 === 0) shock = 0.55 * shock + spec.weeklyNoise * rng.normal();
+    const r = R(d);
+    if ((d - a) % 7 === 0) {
+      shock = 0.55 * shock + spec.weeklyNoise * r.normal();
+      // fat tails: about two weeks a year carry a jump on top of the usual wobble
+      if (variant === 'fatTails' && r.next() < 0.04) shock += 0.35 * r.normal();
+      // random walk: the level wanders and never comes back
+      if (variant === 'randomWalk') walk += 0.035 * r.normal();
+    }
     const e = eventOf(d);
     const em = e === 'none' ? 1 : spec.events[e] ?? 1;
     const mm = spec.months ? spec.months[monthNumber(d) - 1]! : 1;
-    const level = spec.dailyGross * (1 + spec.growth) ** ((d - a) / 365) * spec.dow[weekday(d)]! * em * mm;
-    sales.set(d, Math.max(0, level * Math.exp(shock + 0.1 * rng.normal())));
+    const brk = d >= breakFrom ? 0.75 : 1;
+    const level = spec.dailyGross * (1 + spec.growth) ** ((d - a) / 365) * spec.dow[weekday(d)]! * em * mm * brk;
+    const daily = variant === 'fatTails' ? 0.1 * studentT3(r) : 0.1 * r.normal();
+    sales.set(d, Math.max(0, level * Math.exp(shock + walk + daily)));
   }
 
   // card: settled the next business day, weekend sales together on Sunday
@@ -110,20 +151,26 @@ function build(spec: Spec): CustomerData {
     if (weekday(d) === 1 && pendingEcom > 0) { g.add(d, pendingEcom, 'E-commerce settlement', 'DELIVERY APP PAYOUT', 'ONLINE ORDERS PAYOUT'); pendingEcom = 0; }
   }
   // named payers: invoices build up and are paid in lumps after a delay
+  const largestShare = Math.max(0, ...(spec.payers ?? []).map((p) => p.share));
   for (const p of spec.payers ?? []) {
+    // payer loss: from the fork on, the largest payer stops for good at a hazard of 50% a year
+    const canStop = variant === 'payerLoss' && o.fork !== undefined && p.share === largestShare;
+    let stopped = false;
     // the business was trading before the statements start: customers already owe for those weeks
     let owed: { day: number; amount: number }[] = [];
     let next = a + rng.int(p.everyDays);
     for (let d = a - p.lagDays - p.everyDays; d <= b; d++) {
       owed.push({ day: d, amount: (sales.get(d) ?? sales.get(a)!) * spec.channels.transfer * p.share });
       if (d < a) continue;
+      if (canStop && !stopped && d >= o.fork!.from && R(d).next() < 0.5 / 365) stopped = true;
+      if (stopped) continue;
       if (d === next) {
         const due = owed.filter((x) => x.day <= d - p.lagDays);
         const amt = due.reduce((s, x) => s + x.amount, 0);
         owed = owed.filter((x) => x.day > d - p.lagDays);
         const pay = SUNDAY_THURSDAY(d) ? d : nextBusinessDay(d);
         if (amt > 0 && pay <= b) g.add(pay, amt, p.label, p.name, `${p.label === 'SADAD collection' ? 'SADAD' : 'INCOMING TRANSFER'} ${p.name.toUpperCase()}`);
-        next = d + p.everyDays + rng.int(5) - 2;
+        next = d + p.everyDays + R(d).int(5) - 2;
       }
     }
   }
@@ -131,6 +178,7 @@ function build(spec: Spec): CustomerData {
   // ---- money out
   let weekSales = 0;
   for (let d = a; d <= b; d++) {
+    const rng = R(d);
     weekSales += sales.get(d)!;
     if (weekday(d) === spec.supplierDow && d - a >= 7) {
       const total = weekSales * spec.variableRatio * Math.exp(0.05 * rng.normal());
@@ -179,7 +227,7 @@ function build(spec: Spec): CustomerData {
   for (let pm = monthOfDay(a); ; pm = addMonths(pm, step)) {
     const ps = toDay(`${pm}-01`), pe = lastDayOfMonth(addMonths(pm, step - 1));
     const due = lastDayOfMonth(addMonths(monthOfDay(pe), 1));
-    if (due > toDay(AS_OF)) break;
+    if (due > toDay(asOfDate)) break;
     let gross = 0, purchases = 0;
     for (let d = ps; d <= pe; d++) gross += sales.get(d) ?? 0;
     for (const l of g.lines) if (l.day >= ps && l.day <= pe && l.label === 'Supplier payment' && !l.marks.includes('Loan instalment') && !l.marks.includes('Money from or to the owners')) purchases -= l.amount;
@@ -194,7 +242,7 @@ function build(spec: Spec): CustomerData {
     }
   }
 
-  spec.extras?.(g);
+  spec.extras?.(g, b);
 
   // ---- balances per account, credits before debits within a day; drop months no statement covers
   const lines: StatementLine[] = [];
@@ -312,11 +360,11 @@ export const SPECS: Spec[] = [
       { lender: 'Tamam Finance', instalment: 9800, from: '2026-10', day: 25, onBureau: true, outstanding: 196000, maturity: '2028-09-25' },
     ],
     bureauOnly: [], zakat: 15000, standardShare: 1, missingMonths: [], missingVatPeriodEnds: [], unpaidVatPeriodEnds: [],
-    extras: (g) => {
+    extras: (g, end) => {
       const [main, coll] = g.spec.accounts as [string, string];
       // SADAD lands in the collections account, swept to the main account every Thursday
       for (const l of g.lines) if (l.label === 'SADAD collection') l.account = coll;
-      for (let d = toDay(START) + 4; d <= toDay(END); d += 7) {
+      for (let d = toDay(START) + 4; d <= end; d += 7) {
         const inColl = g.lines.filter((l) => l.account === coll && l.day > d - 7 && l.day <= d).reduce((s, l) => s + l.amount, 0);
         if (inColl <= 0) continue;
         g.add(d, -inColl, 'Own-account transfer', 'NOOR TRADING', 'TRANSFER TO OWN ACCOUNT', ['Transfer between own accounts', 'Own transfer, both sides held'], coll);

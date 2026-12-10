@@ -1,0 +1,155 @@
+# Does each analysis work, and is this the floor or the ceiling?
+
+December 2026. Produced by `npm run proof` (src/proof.ts) and `python3 bench/benchmark.py`. Raw results are in `out/proof/`.
+
+## The short answer
+
+- **The forecasts work, and they beat every standard method we tried.** On money in over 13 weeks, the engine beat ten other local methods in all five test worlds. Those were naive, seasonal naive, a 13-week average, ETS, ARIMA, Theta, LightGBM and three ensembles. Its score beat the best standalone method by 19–35% in four worlds and by 51% in the fifth, and averaging it with the others only made it worse. Its 13-week cash ranges contain the truth 73–85% of the time, against a target of 80%.
+- **The probabilities do not work yet.** That covers the chance of going past the limit and the 12-month default chance. They are squashed towards the middle: a true 5% chance reads as 25–36%, and a true 90% chance reads as 50–78%. Their average error (0.25–0.30) is no better than a naive method's. Everything built on them inherits the problem: loan verdicts, the safe loan, IFRS 9, Basel capital, pricing, the portfolio and the Scorecard calibration.
+- **This is not the ceiling.** On data where we know the true process, the engine's error is 1.7–2.2 times the best possible on money in and 2.6 times on cash. The cause is mainly a centre that is off, not ranges that are too narrow. One prototype fix is already measured.
+- **"100 times better" will not come from forecast accuracy.** The most any method could improve the money-in score is 40–55%, because the rest is noise that no model can foresee. The large multiples are in the probabilities, which could be about 10 times more accurate, and in data and reach (section 5).
+- **Everything here is generated data. No real Nexa data has been used.** Section 1 says what that does and does not prove.
+
+## 1. How it was tested
+
+The existing backtest scores each forecast against the one future that happened. That is the only test possible on real data, but it is noisy: one outcome cannot show whether a 30% chance was right.
+
+The new test uses known ground truth. The sample-data generator can now fork at any past date (`build(spec, { fork })` in src/data/generate.ts). Each fork draws a different future of the same business from its true process, while the history the engine sees stays byte-identical (`src/tests/proof.test.ts` checks this). For every business and date:
+
+- the engine forecasts from the history;
+- 100 true futures make the **oracle**: the forecast of someone who knows the true process exactly, so it is the best possible;
+- 100 more true futures are the outcomes that every method is scored on.
+
+That gives 155 thirteen-week cases (7 businesses × 5 dates × 5 worlds, with the payer world on the 3 businesses that have named payers) and 51 twelve-month cases. The main score is **CRPS**, a proper score for a whole forecast range in money terms, where lower is better. We also report coverage of the 80% range (P10–P90).
+
+**The five worlds.** The generator shares its structure with the engine (weekday, Hijri events, trend, wobble). On `base`, the engine is therefore tested on the kind of data it assumes, so `base` results are a ceiling for real data, not a promise. Four worlds break those assumptions:
+
+| World | What changes |
+|---|---|
+| `base` | The sample generator as is |
+| `fatTails` | Daily noise is Student-t(3), and about two weeks a year carry a jump |
+| `randomWalk` | The sales level wanders and never comes back |
+| `recentBreak` | Sales fall 25% six weeks before the forecast date |
+| `payerLoss` | From the forecast date, the largest payer stops at a rate of 50% a year |
+
+**What this proves:** the engine's maths and code do what they claim when the world behaves as modelled, and how quickly that degrades when it does not.
+**What this cannot prove:** that real Saudi SMEs behave like any of these worlds. Real data will be noisier and stranger, and probably harder. Only Nexa's own statements and outcomes can settle that (section 5, item 1).
+
+## 2. Evidence for each analysis
+
+Verdicts: **Proven** means it holds against known truth or out of sample. **Partly** means some of the evidence holds and some is missing. **Not yet** means it was tested and failed, or cannot be tested without real outcomes. **Arithmetic only** means the calculation is checked, but not whether its input predicts anything.
+
+| Analysis | What it claims | Evidence | Verdict |
+|---|---|---|---|
+| **Money in, next 13 weeks** (model.ts, simulate.ts) | Weekly money in, with a range | Best of 11 methods in every world (table 3a). The 13-week median error is 3.9% (base), against 0.7% for the oracle. Coverage of the 80% range is 66–82%. The weakest world is the wandering level: 66% coverage and a 7% median error | **Proven** as best available; 1.7–2.2× above the best possible |
+| **Cash, next 13 weeks** (forecast.ts) | Week-end balance, P10/P50/P90 | Coverage 73–85% across the 5 worlds. CRPS 0.32 weeks of outgoings (base), against 0.57 for "today's balance plus the business's own past swings", 0.96 for "balance stays flat", and 0.12 for the oracle. That closes 56% of the gap between the naive method and perfect. But the ranges are 2.4–3.4 times wider than the truth, and the median sits 0.16–0.38 weeks of outgoings off | **Partly**: the ranges are honest because they are wide, not because they are precise |
+| **Chance of going past the limit** (forecast.ts `probBeyondLimit`, ruin) | Probability over 13 weeks | Balance moved up and down so the true chance runs from 5% to 90%. Average absolute error 0.25–0.30, the same as a naive method (0.27–0.30). On average, a true 5% reads as 25–36% and a true 90% as 50–78%. The ranking is better than naive (rank correlation 0.31–0.50 against 0.21–0.46) | **Not yet**: it ranks risk, but the numbers are not calibrated |
+| **12-month default chance** (credit.ts `pd12m`) | Three month-ends in a row past the limit | Error 0.24–0.30, squashed the same way. For a business in steady decline (the workshop), the true chance is 74%; the engine says 30%. Three months later the truth is 100% and the engine says 80%. For a healthy distributor, the true chance is 0%; the engine says 13–18%. Rank correlation is only 0.25–0.53 | **Not yet**, and too low exactly where a lender most needs it |
+| **IFRS 9 ECL, Basel IRB, RAROC price** (credit.ts) | Provision, capital, price | The audit recomputes the formulas by hand (140 + 88 checks) | **Arithmetic only**: correct sums on an unproven PD |
+| **Portfolio** (copula, Euler, empirical Bayes) | Loss distribution of the book | Audit identities; tests of copula tails and allocation. There are no defaults to compare with | **Arithmetic only** |
+| **Scorecard calibration** (nexacard.ts) | Default chance behind each grade, suggested weights | Calibrated against the simulation's own PDs, so it is circular until real defaults arrive. The held-out rank gain (0.54 → 0.63) is measured against the simulation, not against outcomes | **Not yet** |
+| **Month in progress** (nowcast.ts) | The month's final money in | Backtest over 62 cases: Benktander 3.1%, chain ladder 3.2%, pro-rata 7.8% | **Proven** on generated data (one outcome per case) |
+| **Early warning** (ae.ts) | Two weeks below expected leads to trouble | Shock test: 6 of 7 injected 25% falls caught, in 1.2 weeks, with 7% false alarms. In the normal backtest, the gap between warned and not warned (18% vs 7%) could be chance (p = 0.25) | **Partly** |
+| **Where you stand** (position.ts) | Margins, cushion, debt cover, VAT match | Deterministic sums, 82 audit checks. Mirrors what Statement analysis already computes | **Proven** (arithmetic; nothing to predict) |
+| **Regular payments, bureau loans, VAT** (schedule.ts) | Known future payments | Tests, plus this run: the workshop's scheduled costs match the generated truth to within 2% each month, and the bureau-only loan is handled correctly | **Proven** on generated data; real-data traps not yet seen |
+| **Loan impact, largest safe loan** (loan.ts) | What a loan does to cash and risk | The with-loan and without-loan runs face the same futures, so the cash difference is exact. The verdict reads the breach chance and default chance | **Partly**: the cash effect is right; the risk verdict inherits the miscalibration |
+| **Action plan** (plan.ts) | Changes ranked by measured effect | Effects are measured on the same futures, so the ranking is sound. The "risk falls by X" wording inherits the probabilities | **Partly** |
+| **Stress and reverse stress** (stress.ts) | How far sales can fall before trouble is more likely than not | The 50% point is the least distorted level (true 50% reads as 38–63%) | **Partly** |
+| **3-year view** (longrun.ts) | Monthly bands, solvency buffer | 12-month bands were 4–5.5 times wider than the truth in a check on the workshop | **Not yet** |
+| **Advice follow-up** (followup.ts) | Whether the owner's change worked | A 30% drawings cut was detected 7 of 7 times, with 0 false claims | **Proven** on generated data |
+| **Owner brief** (brief.ts) | Plain words | A jargon test passes; no owner has read it | **Not tested with people** |
+| **Seasonal repayment schedule** (repay.ts) | Same present value | Audit identity | **Proven** (arithmetic) |
+
+### 3a. Money in: the engine against 10 local methods (CRPS in average weeks of money in; lower is better)
+
+| Method | base | fatTails | randomWalk | recentBreak | payerLoss |
+|---|---|---|---|---|---|
+| **Oracle (best possible)** | 0.067 | 0.078 | 0.085 | 0.054 | 0.101 |
+| **Engine** | **0.122** | **0.136** | **0.163** | **0.119** | **0.169** |
+| Engine + LightGBM (average) | 0.139 | 0.156 | 0.181 | 0.132 | 0.206 |
+| Engine + ETS + LightGBM | 0.146 | 0.161 | 0.181 | 0.136 | 0.217 |
+| AutoARIMA | 0.164 | 0.168 | 0.200 | 0.170 | 0.254 |
+| ETS + ARIMA + Theta | 0.169 | 0.176 | 0.195 | 0.156 | 0.255 |
+| AutoETS | 0.179 | 0.188 | 0.205 | 0.167 | 0.264 |
+| AutoTheta | 0.179 | 0.188 | 0.203 | 0.163 | 0.264 |
+| 13-week average | 0.171 | 0.186 | 0.211 | 0.176 | 0.254 |
+| LightGBM (global, calendar features) | 0.181 | 0.200 | 0.233 | 0.175 | 0.287 |
+| Seasonal naive | 0.236 | 0.280 | 0.279 | 0.283 | 0.418 |
+| Naive (last week) | 0.319 | 0.278 | 0.305 | 0.289 | 0.571 |
+| *Engine above oracle* | *+82%* | *+75%* | *+93%* | *+119%* | *+67%* |
+
+Read these numbers fairly:
+- The weekly statistical methods do not know the Hijri calendar, which moves about 11 days a year. The engine does, and on `base` it knows exactly the calendar effects the generator uses. That is part of its edge.
+- LightGBM learned from only 7 businesses. Global models win when they learn from thousands of series (they won the M5 competition that way), so this result says nothing about LightGBM on a full book.
+- Averaging the engine with weaker methods made it worse in every world. Ensembles pay only when the members are about as good as each other.
+- Not run: foundation models (Chronos-2, TimesFM, Moirai). They run locally, but they need model weights downloaded, and this environment's network did not allow that. They are the first challengers to add (section 5).
+
+### 3b. Cash over 13 weeks (CRPS in weeks of outgoings)
+
+| | base | fatTails | randomWalk | recentBreak | payerLoss |
+|---|---|---|---|---|---|
+| Oracle | 0.12 | 0.16 | 0.16 | 0.10 | 0.18 |
+| **Engine** | **0.32** | **0.31** | **0.41** | **0.37** | **0.42** |
+| Engine + level correction (prototype) | 0.33 | 0.32 | 0.36 | 0.30 | 0.41 |
+| Today's balance + past swings | 0.57 | 0.56 | 0.75 | 0.72 | 0.56 |
+| Balance stays flat | 0.96 | 0.94 | 1.16 | 0.81 | 0.86 |
+| Engine coverage of P10–P90 | 79% | 85% | 75% | 73% | 85% |
+| Engine range width ÷ true width | 2.5× | 3.0× | 2.4× | 3.4× | 2.9× |
+
+## 4. Why the probabilities fail, and what was tried
+
+The true lowest balance over 13 weeks is tightly spread: its P10 to P90 spans about 0.2–0.5 weeks of outgoings. The engine's estimate of it is off by about 0.27 weeks of outgoings (median), and its spread is 2–5 times the truth. When the truth is that narrow, a centre error of a quarter of a week moves a 5% chance to 40%. The wide ranges are what keep the coverage near 80% despite the off-centre median.
+
+- **Narrowing the ranges alone makes things worse.** We tried scaling the spread by 0.7, 0.5 and 0.35 instead of the engine's widening. Every score got worse: cash CRPS went from 0.31 to 0.36, and breach error from 0.32 to 0.39. Removing the widening (k = 1) changed almost nothing. **Fix the centre first.**
+- **Where the centre goes wrong:**
+  - **Money in.** For example, the restaurant's autumn was forecast 11% low. With under 24 months of history, the month pattern is switched off, so the summer dip carries on into autumn.
+  - **The distributor.** It has the worst cash score: 0.79 against 0.19 for the oracle. The engine ties supplier payments to money received, but a business that sells on credit pays suppliers on sales, 30–45 days before customers pay.
+  - **Persistent decline.** The engine fades a trend over about 18 months. A business in steady decline therefore looks safer than it is, which is why the workshop's default chance is too low.
+- **Prototype, measured: a level correction.** Compare the last four weeks' money in with what the engine forecast four weeks earlier. When they differ by more than 10%, move the level halfway towards the actual. Results on cash CRPS:
+  - after a sales fall: −20% (0.37 to 0.30), and coverage rises from 73% to 85%;
+  - when the level wanders: −13% (0.41 to 0.36);
+  - steady worlds: +3–4%.
+
+  This is the existing early-warning signal (actual against expected) fed back into the forecast. It is not wired into the engine yet, because doing so changes every output and needs the band width refitted.
+
+## 5. Floor or ceiling: what would make it much better
+
+**Where the work stands.** As a forecaster of money in from bank statements, it is already better than the standard toolbox on every test here. That makes it near the ceiling of what one business's statements alone can support with today's methods, but well below the ceiling of the information in the data (the oracle). As a risk engine, which is what the probabilities are for, it is at the floor: the numbers rank, but they cannot be read as chances.
+
+**Where the large multiples are:**
+
+| # | What | Why | Expected gain | Evidence so far |
+|---|---|---|---|---|
+| 1 | **Run it on real statements** (read-only exports), then rerun the backtest, shock test and benchmark | Every number above is on generated data | Turns the claims into facts or kills them | None: blocked on data |
+| 2 | **Fix the centre**: (a) the level correction above, credibility-weighted by each business's own noise; (b) the month pattern from industry or book priors when under 24 months are held; (c) supplier payments tied to sales for businesses that sell on credit, and a payer-level delay model; (d) no fading of the trend for a business that has declined steadily | The centre error drives both the wide ranges and the bad probabilities | Cash CRPS: up to 2.6× better (from 0.32 towards 0.12). (a) measured: −13% to −20% in the worlds where it matters | (a) prototyped; (b)–(d) diagnosed |
+| 3 | **Calibrate the probabilities against outcomes**: isotonic or beta calibration on real breaches and defaults, refitted as they arrive. Until then, show ranks or bands rather than percentages | Error 0.25–0.30 today; calibrated models reach about 0.02–0.05 | About 10× on probability error, the largest multiple available | Shown to be needed; needs outcomes |
+| 4 | **Then narrow the ranges** | Ranges are 2.4–3.4× wider than the truth | Large on sharpness, once item 2 is done | Narrowing first measured as harmful |
+| 5 | **Learn across the book**: one model trained on every business (global gradient boosting, hierarchical priors) | Industry and season patterns for businesses with short histories | Usually 10–30% in forecasting competitions at scale | Lost on 7 businesses, as expected; retest at 500 or more |
+| 6 | **Foundation-model challengers run locally** (Chronos-2 with covariates, TimesFM) | Strong zero-shot forecasts on short histories | Unknown here; leading results on public benchmarks | Not run: model download blocked. Local only, per the no-outside-AI rule; the owner decides |
+| 7 | **New data**: ZATCA e-invoices (when invoiced sales turn into cash, the receivables chain ladder already designed), point-of-sale daily sales, payment-terms data | Removes the timing error that hurts credit-sales businesses most | Largest for B2B businesses: the distributor's error is 4× the oracle's today | Design exists in HANDOVER |
+| 8 | **Run the proof in CI on every change** (quick mode) | Keeps measured accuracy from slipping | Protects every gain above | Harness built |
+
+**What a "100× better product" means in practice.** Forecast error cannot fall 100-fold: noise sets a floor that the oracle shows. What can change by orders of magnitude is how much the forecasts are worth:
+- probabilities a lender can price on (about 10×, item 3);
+- forecasts that improve with every customer (items 1, 5 and 8);
+- reaching every SME in a bank's book from data the bank already holds.
+
+**Against the market.**
+- Treasury tools (HighRadius, Kyriba, Trovata, Agicap) sell point forecasts to companies that use ERP and accounting systems. HighRadius claims "up to 95% accuracy" at 13 weeks and 12 months, with no published method. Our 13-week money-in median error of about 4% on generated data is in that range, but the comparison is not like for like.
+- Bank-distributed SME tools (ForwardAI, 9Spokes) forecast from accounting data.
+- Credit-data products (Experian Cashflow Attributes, with 500+ attributes and up to 24% lift for thin files; open-banking data providers in Saudi Arabia) turn past transactions into features, not forward paths.
+
+None of those we found publish calibrated probabilities or out-of-sample evidence. Publishing tested, calibrated results on real data would set this product apart. It cannot claim that yet.
+
+Sources: [Kognitos, AI cash flow forecasting tools 2026](https://www.kognitos.com/blog/top-ai-cash-flow-forecasting-tools-treasury-2026/), [HighRadius vs Kyriba](https://www.highradius.com/resources/Blog/highradius-vs-kyriba/), [Experian Cashflow Attributes](https://www.openbankingexpo.com/news/experian-launches-cashflow-attributes-for-commercial-lenders/), [ForwardAI Predict-as-a-Service](https://ffnews.com/newsarticle/forwardai-announces-predict-as-a-servicetm-an-ai-powered-cash-flow-forecasting-and-planning-tool-for-financial-institutions-small-business-clients/), [9Spokes cashflow product](https://www.finextra.com/pressarticle/101552/9spokes-launches-cashflow-forecasting-product), [Chronos-2](https://arxiv.org/pdf/2510.15821), [GIFT-Eval](https://arxiv.org/pdf/2410.10393).
+
+## 6. Reproduce
+
+```
+npm run all                       # as before
+npm run proof                     # about 4 minutes: out/proof/proof.json and moneyin.json
+pip install statsforecast lightgbm numpy pandas
+npm run bench                     # about 6 minutes: out/proof/benchmark.json and the tables above
+```
+
+Settings (environment variables): `PROOF_DRAWS` (default 200), `PROOF_CUTS` (5), `PROOF_PATHS` (1000), `PROOF_VARIANTS`, `PROOF_CHALLENGER_K` (1), `PROOF_LEVEL_GATE` (0.1). For real data the oracle does not exist; use `npm run backtest <folder>`, and point the benchmark at the same cases once an export is in hand.

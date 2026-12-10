@@ -1,4 +1,4 @@
-# Runs the whole pipeline (build, 49 tests, backtests, portfolio, Nexa calibration, report, 869-check audit)
+# Runs the whole pipeline (build, 50 tests, backtests, portfolio, Nexa calibration, report, 869-check audit)
 # on every push and pull request. Only a push to main that passes all of it is deployed to GitHub Pages.
 # Any failure stops the run and nothing is deployed.
 name: Test and deploy to Pages
