@@ -21,7 +21,7 @@ export const MODEL_VERSION = 'bfm-0.2';
  * Fitted by the walk-forward backtest (npm run backtest) so 8 in 10 real outcomes land inside P10–P90.
  * The GLM needs less: its parameter risk already accounts for much of what the classic model leaves out.
  */
-export const BAND_K: Record<'glm' | 'classic', number> = { glm: 1.35, classic: 1.45 };
+export const BAND_K: Record<'glm' | 'classic', number> = { glm: 1.3, classic: 1.45 };
 export const DEFAULT_BAND_K = BAND_K.glm;
 
 /**

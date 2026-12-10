@@ -73,8 +73,12 @@ export interface ModelOptions {
  */
 export const LEVEL_GATE = 0.1;
 const LEVEL_WEIGHT = 0.5;
-/** The GLM fits month effects from this many months held (a season seen at least once and half of it twice), each shrunk towards none by credibility. 24 before December 2026; 18 cut the cash forecast error 5–7% on generated data (docs/proof-and-ceiling.md). */
-export const GLM_MONTHS_FROM = 18;
+/**
+ * The GLM fits month effects from this many months held, each shrunk towards none by credibility. 18 was tried
+ * (December 2026): cash error fell 5–7% but money-in ranges held the truth less often (75% against 79%, 68%
+ * against 76% when the level wanders), so 24 stays until real data says otherwise.
+ */
+export const GLM_MONTHS_FROM = 24;
 const NEUTRAL_PRIOR: Record<EventKey, number> = { 'pre-ramadan': 1, ramadan: 1, 'eid-al-fitr': 1, 'eid-al-adha': 1, 'national-holiday': 1 };
 
 /** Recent days count more when the GLM is fitted: weight halves every this many days back. */
