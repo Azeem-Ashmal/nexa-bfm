@@ -111,7 +111,7 @@ All figures are walk-forward and out of sample: `npm run backtest` and `npm run 
 | Test | Result |
 |---|---|
 | 13-week cash, median miss | 0.27 weeks of outgoings (0.37 at week 13). "Balance stays flat" misses by 0.71. |
-| Ranges | 81.1% of outcomes inside P10–P90 at widening 1.1: 7.4% fell below, 11.5% above |
+| Ranges | 79.1% of outcomes inside P10–P90 at the fitted widening 1.05: 8.4% fell below, 12.5% above |
 | 13-week money in, median error | Engine 4.7%, damped Holt (ETS) 7.6%, same weeks last year 7.5%, last 13 weeks 6.7% |
 | 12-month PD (49 past dates) | Brier 0.015. No business defaulted in the sample, so PDs can only be shown to be not too high. The 15 forecasts between 10% and 50% (mean 21%) saw no default, which suggests they lean cautious. |
 | Self-calibrated ranges | Worse than book-wide K at every credibility setting tried (WIS 0.270 book; 0.271–0.278 self). Kept as a diagnostic, `useSelfCalibration` off. |
