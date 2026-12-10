@@ -28,12 +28,13 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { addMonths, eventOf, fromDay, lastDayOfMonth, monthOfDay, toDay, weekday } from './engine/dates.js';
 import { History } from './engine/history.js';
-import { buildModel } from './engine/model.js';
+import { buildModel, type ModelOptions } from './engine/model.js';
 import { position } from './engine/position.js';
 import { asKnownOn } from './engine/ae.js';
 import { BAND_K, simulateDaily, simulateMonthly } from './engine/simulate.js';
 import { build, SPECS, AS_OF, type Variant } from './data/generate.js';
 import type { CustomerData } from './engine/types.js';
+import { calibrateChance, fitChanceCurve } from './engine/chance.js';
 
 const DRAWS = Number(process.env.PROOF_DRAWS ?? 200);
 const CUTS = Number(process.env.PROOF_CUTS ?? 5);
@@ -48,6 +49,8 @@ const VARIANTS: Variant[] = (process.env.PROOF_VARIANTS?.split(',') as Variant[]
 const CHALLENGER_K = Number(process.env.PROOF_CHALLENGER_K ?? 1);
 /** Prototype level correction applies only when the last four weeks missed by more than this share. */
 const LEVEL_GATE = Number(process.env.PROOF_LEVEL_GATE ?? 0.1);
+/** Model options for A/B runs, e.g. PROOF_MODEL='{"levelCheck":false}' for the engine before the level check. */
+const MODEL_OPTS = JSON.parse(process.env.PROOF_MODEL ?? '{}') as ModelOptions;
 const WEEKS = 13, H = WEEKS * 7;
 /** 99 levels: the average pinball loss over them, doubled, is the CRPS (to within 0.1%). */
 const LEVELS = Array.from({ length: 99 }, (_, i) => (i + 1) / 100);
@@ -110,7 +113,7 @@ function defaultStat(c: ArrayLike<number>, off = 0, n = c.length): number {
 function levelCorrection(data: CustomerData, cutoff: number): number {
   const then = cutoff - 28;
   const past = asKnownOn(data, then);
-  const m0 = buildModel(past, then, { method: 'glm' });
+  const m0 = buildModel(past, then, { method: 'glm', levelCheck: false });
   if (position(past, m0).dataQuality.grade === 'None') return 1;
   const s0 = simulateDaily(m0, 28, { paths: 300, bandK: 1 });
   const expected = s0.meanInflow.reduce((a, x) => a + x, 0);
@@ -139,7 +142,7 @@ function weekly(variantSpec: (typeof SPECS)[number], variant: Variant, cutoff: n
   const fork = (seed: string) => build(variantSpec, { fork: { from: cutoff, seed }, variant });
   const first = fork('0');
   const data = asKnownOn(first, cutoff);
-  const m = buildModel(data, cutoff, { method: 'glm' });
+  const m = buildModel(data, cutoff, { method: 'glm', ...MODEL_OPTS });
   const pos = position(data, m);
   if (pos.dataQuality.grade === 'None') return null;
   const bandK = BAND_K.glm * pos.dataQuality.bandWidening;
@@ -280,7 +283,7 @@ function pd12(spec: (typeof SPECS)[number], variant: Variant, cutoff: number): P
   const fork = (seed: string) => build(spec, { fork: { from: cutoff, seed }, variant, end: END, asOf: END });
   const first = fork('0');
   const data = asKnownOn(first, cutoff);
-  const m = buildModel(data, cutoff, { method: 'glm' });
+  const m = buildModel(data, cutoff, { method: 'glm', ...MODEL_OPTS });
   const pos = position(data, m);
   if (pos.dataQuality.grade === 'None') return null;
   const T = 12;
@@ -356,6 +359,31 @@ function summarise(cases: CaseOut[], pds: PdOut[]) {
   return out;
 }
 
+/**
+ * What calibration could do: an isotonic curve from stated to true chance, fitted on four worlds and tested
+ * on the fifth (leave one world out), for the 13-week breach chance and the 12-month default chance.
+ */
+function heldOutCalibration(cases: CaseOut[], pds: PdOut[]) {
+  const out: Record<string, unknown> = {};
+  const run = (name: string, rows: { variant: Variant; stated: number; truth: number }[]) => {
+    const worlds = [...new Set(rows.map((r) => r.variant))];
+    const res: Record<string, { before: number; after: number; rows: number }> = {};
+    for (const w of worlds) {
+      const train = rows.filter((r) => r.variant !== w), test = rows.filter((r) => r.variant === w);
+      const curve = fitChanceCurve(train.map((r) => ({ stated: r.stated, observed: r.truth })), `held out: ${w}`);
+      res[w] = {
+        before: r3(mean(test.map((r) => Math.abs(r.stated - r.truth)))),
+        after: r3(mean(test.map((r) => Math.abs(calibrateChance(r.stated, curve) - r.truth)))),
+        rows: test.length,
+      };
+    }
+    out[name] = res;
+  };
+  run('breach13w', cases.flatMap((c) => c.breach.map((b) => ({ variant: c.variant, stated: b.engine, truth: b.truth }))));
+  run('pd12m', pds.flatMap((p) => p.rows.map((b) => ({ variant: p.variant, stated: b.engine, truth: b.truth }))));
+  return out;
+}
+
 function main(): void {
   const t0 = Date.now();
   mkdirSync('out/proof', { recursive: true });
@@ -378,7 +406,7 @@ function main(): void {
       process.stdout.write(`${variant} ${spec.id} done (${Math.round((Date.now() - t0) / 1000)} s)\n`);
     }
   }
-  const summary = summarise(cases, pds);
+  const summary = { ...summarise(cases, pds), heldOutCalibration: heldOutCalibration(cases, pds) };
   writeFileSync('out/proof/proof.json', JSON.stringify({ draws: DRAWS, cuts: CUTS, paths: PATHS, challengerK: CHALLENGER_K, summary, cases, pds }, null, 1));
   writeFileSync('out/proof/moneyin.json', JSON.stringify(exportCases));
   for (const [v, s] of Object.entries(summary)) console.log(v, JSON.stringify(s, null, 1));
