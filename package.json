@@ -18,7 +18,9 @@
     "serve": "node server.mjs",
     "site": "node build-site.mjs",
     "serve:site": "node server.mjs --site",
-    "all": "npm run build && npm run generate && npm test && npm run backtest && npm run shocktest && npm run portfolio && npm run nexacal && npm run analyse && npm run report && npm run audit"
+    "all": "npm run build && npm run generate && npm test && npm run backtest && npm run shocktest && npm run portfolio && npm run nexacal && npm run analyse && npm run report && npm run audit",
+    "proof": "node dist/proof.js",
+    "bench": "python3 bench/benchmark.py"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

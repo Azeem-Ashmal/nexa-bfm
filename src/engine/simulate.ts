@@ -52,6 +52,8 @@ export interface DailySim {
   balance: Float64Array;
   /** Money in over the whole horizon, per path. */
   inflowTotal: Float64Array;
+  /** Money in per week, path-major: inflowByWeek[p * weeks + w], weeks = ceil(days / 7). */
+  inflowByWeek: Float64Array;
   /** Mean over paths per day. */
   meanInflow: Float64Array;
   meanVariable: Float64Array;
@@ -168,6 +170,8 @@ export function simulateDaily(base: Model, days: number, opts: SimOptions): Dail
   const buf = new Float64Array(pre + days);
   const rec = new Float64Array(days);
   const inflowTotal = new Float64Array(P);
+  const W = Math.ceil(days / 7);
+  const inflowByWeek = new Float64Array(P * W);
   const largestOnRhythm = m.receipts.some((r) => r.payer === m.largestPayer);
 
   const shape = new Float64Array(days);
@@ -215,6 +219,7 @@ export function simulateDaily(base: Model, days: number, opts: SimOptions): Dail
       const inf = (m.baseDaily * mult[i]! * Math.exp(level + res) * (!largestOnRhythm && d >= lossDay ? 1 - lossCut : 1)
         + rec[i]! * Math.exp(level)) * param;
       inflowTotal[p]! += inf;
+      inflowByWeek[p * W + Math.floor(i / 7)]! += inf;
       buf[pre + i] = inf;
       let out = fixed[i]! + other + lump;
       let variable = 0;
@@ -253,7 +258,7 @@ export function simulateDaily(base: Model, days: number, opts: SimOptions): Dail
     else meanScheduled[pmt.day - asOf]! += pmt.amount;
   }
   for (let i = 0; i < days; i++) meanLoan[i]! -= oneOff[i]!;
-  return { model: m, days, paths: P, balance, inflowTotal, meanInflow, meanVariable, meanScheduled, meanOther, meanVat, meanLoan, payments, vat };
+  return { model: m, days, paths: P, balance, inflowTotal, inflowByWeek, meanInflow, meanVariable, meanScheduled, meanOther, meanVat, meanLoan, payments, vat };
 }
 
 /** How much of a yearly log-trend has built up after this many days, with the trend fading (half-life about 18 months). */
