@@ -52,7 +52,29 @@ export const DEFAULT_METHOD: ModelMethod = 'glm';
  * business's own history shows one. The backtest runs both, because on the generated sample the industry
  * priors are the generator's own settings and would otherwise flatter the result.
  */
-export interface ModelOptions { method?: ModelMethod; horizonDays?: number; priors?: 'industry' | 'neutral' }
+export interface ModelOptions {
+  method?: ModelMethod;
+  horizonDays?: number;
+  priors?: 'industry' | 'neutral';
+  /**
+   * Check today's level against the last four weeks (default on): see LEVEL_GATE. Off inside the check itself,
+   * and for comparisons in the proof harness.
+   */
+  levelCheck?: boolean;
+  /** Months of statements from which the GLM fits Gregorian month effects (with credibility). Default GLM_MONTHS_FROM. */
+  monthsFrom?: number;
+}
+
+/**
+ * The level check. The model as it stood four weeks ago forecasts those four weeks; when the money that came in
+ * differs by more than this share (or twice the business's own four-week wobble, if larger), today's level is
+ * moved halfway towards it. Measured in docs/proof-and-ceiling.md: after a sales fall or a drifting level it
+ * cuts the cash forecast's error by 13–20%; the gate keeps steady businesses from being moved by noise.
+ */
+export const LEVEL_GATE = 0.1;
+const LEVEL_WEIGHT = 0.5;
+/** The GLM fits month effects from this many months held (a season seen at least once and half of it twice), each shrunk towards none by credibility. 24 before December 2026; 18 cut the cash forecast error 5–7% on generated data (docs/proof-and-ceiling.md). */
+export const GLM_MONTHS_FROM = 18;
 const NEUTRAL_PRIOR: Record<EventKey, number> = { 'pre-ramadan': 1, ramadan: 1, 'eid-al-fitr': 1, 'eid-al-adha': 1, 'national-holiday': 1 };
 
 /** Recent days count more when the GLM is fitted: weight halves every this many days back. */
@@ -83,7 +105,7 @@ export interface Model {
   baseDaily: number;
   dowFactor: number[];
   events: Record<EventKey, EventPattern>;
-  /** Gregorian month effects (summer, school terms). Only with 24+ months held; otherwise all 1. */
+  /** Gregorian month effects (summer, school terms). GLM: from GLM_MONTHS_FROM months held; classic: 24. Otherwise all 1. */
   monthFactor: number[];
   monthPatternConfirmed: boolean;
   growthPerYear: number;
@@ -95,8 +117,14 @@ export interface Model {
   sigmaWeek: number;
   sigmaMonth: number;
   variableRatio: number;
+  /** Uncertainty of variableRatio (log scale): each simulated future draws its own share from it. */
+  variableRatioSd: number;
+  /** Week-to-week spread of each supplier payment around that share (log scale), drawn afresh each week. */
+  variableWeeklySd: number;
   supplierDay: number;
   supplierLagDays: number;
+  /** Days of sales each supplier payment follows (7, or 28 for a business paid in lumps), averaged to a week. */
+  supplierWindowDays: number;
   patterns: RecurringPattern[];
   /** Other money out that follows no pattern, per week, expected (small items plus expected large one-offs). */
   otherWeekly: number;
@@ -125,6 +153,8 @@ export interface Model {
    */
   paramUncertainty: { levelSd: number; growthSd: number };
   glm: GlmSummary | null;
+  /** The level check (LEVEL_GATE): money in over the last four weeks against the forecast made four weeks ago. */
+  levelCheck: { expected: number; actual: number; gap: number; gate: number; applied: number } | null;
 }
 
 export interface LumpModel {
@@ -342,6 +372,7 @@ export function buildModel(data: CustomerData, asOf: number, opts: ModelOptions 
     const f = dowFactor[weekday(d)]! * eventF(d);
     return f > 0 ? inflow[h.idx(d)]! / f : 0;
   };
+  const glmMonths = method === 'glm' && months.length >= (o.monthsFrom ?? GLM_MONTHS_FROM);
   if (monthPatternConfirmed) {
     const byMonth: number[][] = Array.from({ length: 12 }, () => []);
     const monthly = months.slice(-24).map((r) => {
@@ -385,7 +416,7 @@ export function buildModel(data: CustomerData, asOf: number, opts: ModelOptions 
       const X: number[][] = [], y: number[] = [], w: number[] = [];
       for (let d = start; d < asOf; d++) {
         if (!covered(d)) continue;
-        X.push(design(d, evCols, monthPatternConfirmed));
+        X.push(design(d, evCols, glmMonths));
         y.push(arr[h.idx(d)]!);
         w.push(0.5 ** ((asOf - d) / GLM_HALF_LIFE_DAYS));
       }
@@ -415,7 +446,7 @@ export function buildModel(data: CustomerData, asOf: number, opts: ModelOptions 
         events[e] = { factor: Math.exp(c.value), own: Math.exp(est), industry: prior[e], daysSeen: n, credibility: c.z };
       });
       for (const e of EVENTS) if (!evCols.includes(e)) events[e] = { factor: prior[e], own: null, industry: prior[e], daysSeen: 0, credibility: 0 };
-      if (monthPatternConfirmed) {
+      if (glmMonths) {
         const off = 7 + evCols.length;
         const lm = [0, ...Array.from({ length: 11 }, (_, k) => fit.beta[off + k]!)];
         const centre = mean(lm);
@@ -532,9 +563,37 @@ export function buildModel(data: CustomerData, asOf: number, opts: ModelOptions 
   const last6 = months.slice(-6);
   const inflow6 = last6.reduce((s, r) => s + r.inflow, 0);
   const variableRatio = inflow6 > 0 ? clamp(last6.reduce((s, r) => s + r.variable, 0) / inflow6, 0, 1.5) : 0;
+
   const supplierDays = new Array(7).fill(0);
   for (const l of h.linesBetween(asOf - 182, asOf)) if (l.moneyOut > 0 && (l.label === 'Supplier payment') && !l.marks.includes('Loan instalment') && !l.marks.includes('Money from or to the owners')) supplierDays[weekday(toDay(l.date))] += l.moneyOut;
   const supplierDay = supplierDays.indexOf(Math.max(...supplierDays));
+  // how the supplier share moves: each supplier day's payment against the week of sales it pays for, at the
+  // delay that fits best (0–21 days: the simulation pays out of the sales that delay earlier). The week-to-week
+  // spread is noise that averages out; only its standard error is uncertainty about the share itself. Monthly
+  // shares cannot be used for this: four or five supplier days in a month swing them by a fifth.
+  // A business paid by a few customers in lumps pays its suppliers more smoothly than its money comes in, so
+  // the sales a payment follows are averaged over 7 or 28 days, whichever fits better.
+  const ratiosAt = (lag: number, win: number) => {
+    const out: number[] = [];
+    for (let d = asOf - 182; d < asOf; d++) {
+      if (d - lag - win < h.startDay || weekday(d) !== supplierDay || !covered(d)) continue;
+      const paid = h.total('variable', Math.max(h.startDay, d - 3), Math.min(asOf, d + 4));
+      const sales = (h.total('inflow', d - lag - win, d - lag) * 7) / win;
+      if (paid > 0 && sales > 0) out.push(Math.log(paid / sales));
+    }
+    return out;
+  };
+  let supplierLagDays = 7, supplierWindowDays = 7, weekRatios = ratiosAt(7, 7);
+  for (const win of [7, 28]) {
+    for (const lag of [0, 2, 4, 7, 10, 14, 21]) {
+      if (lag === 7 && win === 7) continue;
+      const r = ratiosAt(lag, win);
+      if (r.length >= 8 && (weekRatios.length < 8 || std(r) < std(weekRatios) - 0.01)) { supplierLagDays = lag; supplierWindowDays = win; weekRatios = r; }
+    }
+  }
+  const weeklySpread = weekRatios.length >= 8 ? std(weekRatios) : 0.15;
+  const variableWeeklySd = clamp(weeklySpread, 0, 0.5);
+  const variableRatioSd = weekRatios.length >= 8 ? clamp(weeklySpread / Math.sqrt(weekRatios.length), 0.005, 0.06) : 0.06;
 
   // ---- known payments and the rest
   const patterns = detectRecurring(h, data);
@@ -587,19 +646,44 @@ export function buildModel(data: CustomerData, asOf: number, opts: ModelOptions 
   for (const [p, v] of payers) if (v > largestAmt) { largestAmt = v; largestPayer = p; }
   const payerLapse = lapseStudy(h, asOf, largestPayer);
 
+  // ---- the level check: did the last four weeks come in as the model of four weeks ago expected?
+  let levelCheck: Model['levelCheck'] = null;
+  let levelApplied = 1;
+  const then = asOf - 28;
+  let allCovered = then - h.startDay >= 120;
+  for (let d = then; d < asOf && allCovered; d++) if (!covered(d)) allCovered = false;
+  if (o.levelCheck !== false && allCovered) {
+    const m0 = buildModel(data, then, { ...o, levelCheck: false, horizonDays: 90 });
+    const perDayReceipts = m0.receipts.reduce((s, r) => s + r.amount / r.everyDays, 0);
+    let expected = 0, actual = 0;
+    for (let i = 0; i < 28; i++) {
+      const g = growthMultiplier(m0, i);
+      expected += (m0.baseDaily * dayFactor(m0, then + i) + perDayReceipts) * g;
+      actual += inflowAll[h.idx(then + i)]!;
+    }
+    if (expected > 0 && actual > 0) {
+      const gap = actual / expected - 1;
+      // a four-week block's own wobble: weekly wobble averaged over four weeks, or the block wobble itself
+      const sigma28 = blockDays === 28 ? sigmaWeek : sigmaWeek / 2;
+      const gate = Math.max(LEVEL_GATE, 2 * sigma28);
+      if (Math.abs(gap) >= gate) levelApplied = clamp(1 + LEVEL_WEIGHT * gap, 0.6, 1.4);
+      levelCheck = { expected: Math.round(expected), actual: Math.round(actual), gap: Math.round(gap * 1000) / 1000, gate: Math.round(gate * 1000) / 1000, applied: Math.round(levelApplied * 1000) / 1000 };
+    }
+  }
+
   const dips = months.slice(-12).map((r) => Math.max(0, r.closingBalance - r.lowestBalance));
   const recentInflows: number[] = [];
-  for (let d = asOf - 28; d < asOf; d++) recentInflows.push(d >= h.startDay ? inflowAll[h.idx(d)]! : 0);
+  for (let d = asOf - 56; d < asOf; d++) recentInflows.push(d >= h.startDay ? inflowAll[h.idx(d)]! : 0);
 
   return {
     id: data.id, name: data.customer.name, industryLine: data.customer.industryLine, asOf, history: h,
     cash0: h.balanceOn(asOf - 1), overdraftLimit: data.customer.overdraftLimit,
-    baseDaily, dowFactor, events, monthFactor, monthPatternConfirmed, growthPerYear, growthBasis,
-    weeklyResiduals, residualBlockDays: blockDays, sigmaWeek, sigmaMonth, variableRatio, supplierDay, supplierLagDays: 7,
+    baseDaily: baseDaily * levelApplied, dowFactor, events, monthFactor, monthPatternConfirmed: monthPatternConfirmed || glmMonths, growthPerYear, growthBasis,
+    weeklyResiduals, residualBlockDays: blockDays, sigmaWeek, sigmaMonth, variableRatio, variableRatioSd, variableWeeklySd, supplierDay, supplierLagDays, supplierWindowDays,
     patterns, otherWeekly, otherSmallWeekly, otherWeeklySd, lumps, payerLapse, vat: vatPlan(data, h, asOf + horizonDays),
     largestPayerShare: inflow12 > 0 ? largestAmt / inflow12 : 0, largestPayer,
     intraMonthDip: dips.length ? median(dips) : 0, recentInflows, monthsHeld: months.length,
-    bureau: data.bureau, receipts, method, paramUncertainty,
+    bureau: data.bureau, receipts: levelApplied === 1 ? receipts : receipts.map((r) => ({ ...r, amount: r.amount * levelApplied })), method, paramUncertainty, levelCheck,
     glm: glmTrend && glmFitInfo ? {
       days: glmFitInfo.n, dispersion: glmFitInfo.phi, serialInflation: glmFitInfo.infl,
       trendPerYear: Math.exp(glmTrend.est) - 1, trendSe: glmTrend.se, trendCredibility: glmTrend.z,
