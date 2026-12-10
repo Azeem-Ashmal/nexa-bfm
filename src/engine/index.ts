@@ -47,6 +47,7 @@ export { fitQuasiPoisson, credibility } from './glm.js';
 export { creditView, irbCapital, IFRS9_SCENARIOS, CREDIT_DEFAULTS, type CreditView, type CreditOptions } from './credit.js';
 export { matchedSchedule, type MatchedSchedule } from './repay.js';
 export { selfCalibrate, type SelfCalibration } from './calibrate.js';
+export { fitChanceCurve, calibrateChance, type ChanceCurve, type ChancePair } from './chance.js';
 export { portfolioRisk, empiricalBayes, type BookLoan, type PortfolioRisk, type EmpiricalBayes } from './portfolio.js';
 export { checkInput, recomputeBalances, type InputCheck, type InputProblem } from './inputcheck.js';
 export { ownerBrief, JARGON, type OwnerBrief } from './brief.js';

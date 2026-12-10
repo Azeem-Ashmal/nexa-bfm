@@ -10,6 +10,49 @@ December 2026. Produced by `npm run proof` (src/proof.ts) and `python3 bench/ben
 - **"100 times better" will not come from forecast accuracy.** The most any method could improve the money-in score is 40–55%, because the rest is noise that no model can foresee. The large multiples are in the probabilities, which could be about 10 times more accurate, and in data and reach (section 5).
 - **Everything here is generated data. No real Nexa data has been used.** Section 1 says what that does and does not prove.
 
+## Changes since the first run (10 December 2026)
+
+Four changes followed this report. Each was measured with the same harness: 200 true futures per case, all five worlds.
+
+| Change | What it does | Kept? |
+|---|---|---|
+| **Level check** (model.ts, `LEVEL_GATE`) | The model as it stood four weeks ago forecasts those four weeks. If money in missed by more than 10%, or by twice its own four-week wobble, today's level moves halfway towards what came in | Yes |
+| **Supplier payments fitted per business** | The delay is fitted from 0–21 days, and the window of sales followed is 7 or 28 days. The share's uncertainty is now its standard error from weekly payments, replacing a fixed 6% (this was the largest source of excess width) | Yes |
+| **Month effects from 18 months held** (was 24) | Cash error fell 5–7%, but money-in ranges held the truth less often (75% against 79%) | No: reverted |
+| **Chance calibration** (chance.ts) | Isotonic map from stated to observed chance | Built and tested. Not applied by default (see below) |
+
+The backtest refitted the range widening from 1.05 to 1.3. `npm run all` passes: 52 tests and 891 audit checks.
+
+**Before → after, against known truth:**
+
+| World | Cash CRPS (weeks of outgoings) | Cash coverage | Money-in CRPS | Money-in coverage | Breach-chance error |
+|---|---|---|---|---|---|
+| base | 0.321 → **0.300** (−7%) | 79% → 81% | 0.121 → 0.122 | 74% → 73% | 0.29 → 0.31 |
+| fatTails | 0.311 → 0.323 (+4%) | 85% → 86% | 0.136 → 0.139 | 77% → 77% | 0.25 → 0.25 |
+| randomWalk | 0.414 → **0.361** (−13%) | 75% → 84% | 0.163 → **0.154** | 66% → 70% | 0.30 → 0.28 |
+| recentBreak | 0.374 → **0.265** (−29%) | 73% → 90% | 0.119 → **0.105** (−12%) | 76% → 81% | 0.28 → 0.30 |
+| payerLoss | 0.417 → **0.360** (−14%) | 85% → 96% | 0.168 → 0.167 | 82% → 82% | 0.28 → 0.29 |
+
+**What improved.**
+- The cash forecast is better in four of five worlds, by up to 29% when sales have just moved.
+- The median's distance from the truth fell from 0.27 to 0.23 weeks of outgoings on `base`, and from 0.37 to 0.18 after a fall.
+- In the shock test, the two-week warning now catches 7 of 7 sales falls (was 6 of 7), in 1.6 weeks with 8% false alarms (was 1.2 weeks and 7%).
+- The warned and unwarned groups separate more in the backtest: 30% against 14% of warned businesses ended below the cautious line (was 18% against 7%).
+- The engine still beats every other method on money in: by 21–52% over the best of them, depending on the world.
+
+**What did not improve.**
+- The breach and default chances are no better: errors of 0.25–0.31 and 0.24–0.32. The backtest's wider range (1.3) now makes them lean cautious: a true 5% reads as about 42%. For a lender that is the safer side, but it is still not a calibrated chance.
+- Calibration fitted on four worlds and tested on the fifth cuts the error to 0.22–0.24 (breach) and 0.22–0.27 (default). It stays off by default: a curve fitted on generated futures, which are narrower than real ones, would understate real risk. It has to be fitted on the bank's own breaches and defaults (`fitChanceCurve`).
+- In the single-outcome backtest, the miss at week 13 grew from 0.37 to 0.47 weeks of outgoings. The average miss fell from 0.27 to 0.25, and WIS from 0.27 to 0.255.
+- The known-truth test says the refitted width is cautious: it holds 81–96% of outcomes, not 80%. The backtest decides the width because it is the only test real data allows.
+
+What is left is mostly per-business error that a single setting cannot fix:
+- businesses that sell on credit (the distributor);
+- the data-grade widening when a loan on the credit report is never paid from the statements;
+- persistent decline, where the default chance is still too low (the workshop: true 74%, engine 27%).
+
+The figures in sections 2–4 below are from the first run.
+
 ## 1. How it was tested
 
 The existing backtest scores each forecast against the one future that happened. That is the only test possible on real data, but it is noisy: one outcome cannot show whether a 30% chance was right.

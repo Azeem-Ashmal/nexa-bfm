@@ -21,7 +21,7 @@ export const MODEL_VERSION = 'bfm-0.2';
  * Fitted by the walk-forward backtest (npm run backtest) so 8 in 10 real outcomes land inside P10–P90.
  * The GLM needs less: its parameter risk already accounts for much of what the classic model leaves out.
  */
-export const BAND_K: Record<'glm' | 'classic', number> = { glm: 1.05, classic: 1.15 };
+export const BAND_K: Record<'glm' | 'classic', number> = { glm: 1.3, classic: 1.45 };
 export const DEFAULT_BAND_K = BAND_K.glm;
 
 /**
@@ -162,7 +162,7 @@ export function simulateDaily(base: Model, days: number, opts: SimOptions): Dail
   // slow drift of the level: about 0.6 of one block's wobble over the 13 weeks, never more than 25% in all
   const tauBlock = Math.min(0.25 / Math.sqrt(91 / B), (0.6 * m.sigmaWeek) / Math.sqrt(91 / B));
   const pLoss = yearlyLossChance(m) * (days / 365);
-  const lag = m.supplierLagDays;
+  const lag = m.supplierLagDays, win = m.supplierWindowDays;
   const pre = m.recentInflows.length;
 
   const balance = new Float64Array(P * days);
@@ -180,7 +180,7 @@ export function simulateDaily(base: Model, days: number, opts: SimOptions): Dail
   for (let p = 0; p < P; p++) {
     buf.set(m.recentInflows, 0);
     let level = 0, block = rng.int(R);
-    const ratio = m.variableRatio * Math.exp(0.06 * rng.normal());
+    const ratio = m.variableRatio * Math.exp(m.variableRatioSd * rng.normal());
     // parameter risk: this future's own sales level and trend, drawn from how sure the model is of them
     const pLevel = m.paramUncertainty.levelSd * rng.normal();
     const pGrowth = m.paramUncertainty.growthSd * rng.normal();
@@ -225,8 +225,9 @@ export function simulateDaily(base: Model, days: number, opts: SimOptions): Dail
       let variable = 0;
       if (weekday(d) === m.supplierDay) {
         let s = 0;
-        for (let k = pre + i - lag - 7; k < pre + i - lag; k++) if (k >= 0) s += buf[k]!;
-        variable = ratio * s;
+        for (let k = pre + i - lag - win; k < pre + i - lag; k++) if (k >= 0) s += buf[k]!;
+        s *= 7 / win;
+        variable = ratio * s * Math.exp(m.variableWeeklySd * rng.normal() - 0.5 * m.variableWeeklySd ** 2);
         out += variable;
       }
       let vatOut = 0;
@@ -356,7 +357,7 @@ export function simulateMonthly(base: Model, nMonths: number, opts: SimOptions):
 
   for (let p = 0; p < P; p++) {
     let s = 0, lvl = 0, bal = m.cash0;
-    const ratio = m.variableRatio * Math.exp(0.06 * rng.normal());
+    const ratio = m.variableRatio * Math.exp(m.variableRatioSd * rng.normal());
     const lossMonth = rng.next() < pLoss * (nMonths / 12) ? rng.int(nMonths) : Infinity;
     const lossCut = largestOnRhythm ? 0.5 + 0.5 * rng.next() : m.largestPayerShare * (0.5 + 0.5 * rng.next());
     const pLevel = m.paramUncertainty.levelSd * rng.normal();
@@ -394,7 +395,9 @@ export function simulateMonthly(base: Model, nMonths: number, opts: SimOptions):
         }
         vatOut += m.vat.effectiveRate * sum;
       }
-      const variable = ratio * inf;
+      // the monthly run sums four or five supplier payments, so their week-to-week spread mostly averages out
+      const sdM = m.variableWeeklySd / Math.sqrt(4.33);
+      const variable = ratio * inf * Math.exp(sdM * rng.normal() - 0.5 * sdM ** 2);
       const sur = inf - variable - fixedOther[k]! - lumpOut - vatOut;
       bal += sur - fixedDebt[k]! - fixedOwner[k]! + oneOff[k]!;
       const i = p * nMonths + k;
