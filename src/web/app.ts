@@ -182,11 +182,11 @@ function viewStand(): string {
     <div class="card">
       <h3>The last 12 months</h3>
       ${barChart(held.map((r) => formatMonth(r.month)), [
-        { values: held.map((r) => r.inflow), color: '#b9c9ef', name: 'Money in' },
+        { values: held.map((r) => r.inflow), color: 'var(--soft)', name: 'Money in' },
         { values: held.map((r) => r.surplusBeforeDebt), color: 'var(--accent)', name: 'Cash from trading' },
         { values: held.map((r) => r.freeCash), color: 'var(--good)', name: 'Left after debt and drawings' },
       ])}
-      ${legend([['#b9c9ef', 'Money in'], ['var(--accent)', 'Cash from trading'], ['var(--good)', 'Left after debt and drawings']])}
+      ${legend([['var(--soft)', 'Money in'], ['var(--accent)', 'Cash from trading'], ['var(--good)', 'Left after debt and drawings']])}
       <div class="scroll" style="margin-top:12px"><table>
         <tr><th>Out of every SAR 100 in</th><th>Suppliers</th><th>Running costs</th><th>Tax & zakat</th><th>Lenders</th><th>Owner</th><th>Left</th></tr>
         <tr><td></td>${[p.average.suppliers, p.average.runningCosts, p.average.taxes, p.average.debt, p.average.owner, p.average.freeCash]
@@ -393,8 +393,8 @@ function lenderResult(c: CreditView, ms: MatchedSchedule | null): string {
   ${ms ? `<div class="card" style="margin-top:14px">
     <h3>Repayments matched to the business's seasons</h3>
     <p class="small" style="margin-top:0">Larger instalments in months the forecast expects strong cash, smaller ones in weak months (VAT quarters, summer, the month after Eid). Worth exactly the same to the lender at the loan's own rate, and fixed in advance, so the owner knows every amount on day one.</p>
-    ${barChart(ms.instalments.map((_, i) => `m${i + 1}`), [{ values: ms.instalments, color: 'var(--accent)', name: 'Matched instalment' }, { values: ms.instalments.map(() => ms.level), color: '#c9d3e6', name: 'Level instalment' }], 200)}
-    ${legend([['var(--accent)', 'Matched to the seasons'], ['#c9d3e6', 'Level']])}
+    ${barChart(ms.instalments.map((_, i) => `m${i + 1}`), [{ values: ms.instalments, color: 'var(--accent)', name: 'Matched instalment' }, { values: ms.instalments.map(() => ms.level), color: 'var(--soft2)', name: 'Level instalment' }], 200)}
+    ${legend([['var(--accent)', 'Matched to the seasons'], ['var(--soft2)', 'Level']])}
     <table class="cmp"><tr><th></th><th>Level</th><th>Matched</th></tr>
       <tr><td>Chance of trouble over the term</td><td>${chance(ms.levelResult.probTrouble)}</td><td class="${ms.matchedResult.probTrouble <= ms.levelResult.probTrouble ? 'up' : 'down'}">${chance(ms.matchedResult.probTrouble)}</td></tr>
       <tr><td>Lowest cash, cautious case</td><td>${sar(ms.levelResult.lowestCashP10)}</td><td class="${ms.matchedResult.lowestCashP10 >= ms.levelResult.lowestCashP10 ? 'up' : 'down'}">${sar(ms.matchedResult.lowestCashP10)}</td></tr>
