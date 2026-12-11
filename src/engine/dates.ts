@@ -7,12 +7,27 @@ export type MonthKey = string; // YYYY-MM
 
 const MS_PER_DAY = 86_400_000;
 
+// Both conversions are pure and hit the same few thousand dates over and over (every simulated path, every backtest
+// origin), so each answer is remembered. The number of distinct dates is small, so the caches stay small.
+const toDayCache = new Map<ISODate, number>();
+const fromDayCache = new Map<number, ISODate>();
+
 export function toDay(iso: ISODate): number {
-  return Math.round(Date.parse(`${iso}T00:00:00Z`) / MS_PER_DAY);
+  let d = toDayCache.get(iso);
+  if (d === undefined) {
+    d = Math.round(Date.parse(`${iso}T00:00:00Z`) / MS_PER_DAY);
+    toDayCache.set(iso, d);
+  }
+  return d;
 }
 
 export function fromDay(day: number): ISODate {
-  return new Date(day * MS_PER_DAY).toISOString().slice(0, 10);
+  let s = fromDayCache.get(day);
+  if (s === undefined) {
+    s = new Date(day * MS_PER_DAY).toISOString().slice(0, 10);
+    fromDayCache.set(day, s);
+  }
+  return s;
 }
 
 export function addDays(iso: ISODate, n: number): ISODate {
@@ -21,7 +36,7 @@ export function addDays(iso: ISODate, n: number): ISODate {
 
 /** 0 = Sunday … 6 = Saturday. In Saudi Arabia Friday (5) and Saturday (6) are the weekend. */
 export function weekday(day: number): number {
-  return new Date(day * MS_PER_DAY).getUTCDay();
+  return (((Math.floor(day) + 4) % 7) + 7) % 7; // 1970-01-01 was a Thursday (4)
 }
 
 export function isWeekend(day: number): boolean {
