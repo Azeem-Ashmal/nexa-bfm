@@ -4,6 +4,7 @@
  * smooth bell curve), drift up or down for a while, and can lose the largest customer. Known payments
  * land on their dates. Seeded, so the same inputs always give the same result.
  */
+import { nthSmallest } from './stats.js';
 import { addMonths, firstDayOfMonth, lastDayOfMonth, monthOfDay, weekday, type MonthKey } from './dates.js';
 import { dayFactor, growthMultiplier, type Model } from './model.js';
 import { Rng } from './rng.js';
@@ -271,10 +272,11 @@ export function trendExposure(daysAhead: number): number {
 /** Scale every path's distance from the day's median by k. */
 function widen(values: Float64Array, P: number, T: number, k: number): void {
   if (k === 1) return;
-  const col = new Float64Array(P);
+  const col = new Float64Array(P), scratch = new Float64Array(P);
   for (let i = 0; i < T; i++) {
     for (let p = 0; p < P; p++) col[p] = values[p * T + i]!;
-    const med = Float64Array.from(col).sort()[Math.floor(P / 2)]!;
+    scratch.set(col);
+    const med = nthSmallest(scratch, Math.floor(P / 2));
     for (let p = 0; p < P; p++) values[p * T + i] = med + k * (col[p]! - med);
   }
 }
@@ -355,6 +357,19 @@ export function simulateMonthly(base: Model, nMonths: number, opts: SimOptions):
   const surplus = new Float64Array(size), debt = new Float64Array(size), owner = new Float64Array(size), newLoan = new Float64Array(size);
   const inflowByMonth = new Float64Array(nMonths);
 
+  // what does not change from one simulated future to the next is worked out once per month, not once per future
+  const sdM = m.variableWeeklySd / Math.sqrt(4.33);
+  const costGrow = new Float64Array(nMonths), trendAt = new Float64Array(nMonths), fixedLump = new Float64Array(nMonths);
+  const recBaseAmt = m.receipts.map((r) => Float64Array.from({ length: nMonths }, (_, k) => (r.amount / r.everyDays) * recBase[k]!));
+  const recSd = m.receipts.map((r) => Float64Array.from({ length: nMonths }, (_, k) => r.amountSd / Math.sqrt(Math.max(1, recBase[k]! / r.everyDays))));
+  const recIsLargest = m.receipts.map((r) => largestOnRhythm && r.payer === m.largestPayer);
+  for (let k = 0; k < nMonths; k++) {
+    costGrow[k] = (1 + COST_INFLATION) ** ((bounds[k]![0] - asOf) / 365);
+    trendAt[k] = trendExposure((bounds[k]![0] + bounds[k]![1]) / 2 - asOf);
+    fixedLump[k] = bounds[k]![1] - bounds[k]![0];
+  }
+  const shockBias = 0.5 * m.sigmaMonth ** 2 / 0.75;
+
   for (let p = 0; p < P; p++) {
     let s = 0, lvl = 0, bal = m.cash0;
     const ratio = m.variableRatio * Math.exp(m.variableRatioSd * rng.normal());
@@ -366,22 +381,21 @@ export function simulateMonthly(base: Model, nMonths: number, opts: SimOptions):
     for (let k = 0; k < nMonths; k++) {
       let lumpOut = 0;
       if (lumpRate > 0) {
-        const grow = (1 + COST_INFLATION) ** ((bounds[k]![0] - asOf) / 365);
-        for (let n = rng.poisson(lumpRate * (bounds[k]![1] - bounds[k]![0])); n > 0; n--) lumpOut += Math.exp(m.lumps!.logMean + m.lumps!.logSd * rng.normal()) * grow;
+        const grow = costGrow[k]!;
+        for (let n = rng.poisson(lumpRate * fixedLump[k]!); n > 0; n--) lumpOut += Math.exp(m.lumps!.logMean + m.lumps!.logSd * rng.normal()) * grow;
       }
       s = 0.5 * s + m.sigmaMonth * rng.normal();
       lvl += tauMonth * rng.normal();
-      const mid = (bounds[k]![0] + bounds[k]![1]) / 2 - asOf;
-      const shock = Math.exp(s + lvl - 0.5 * m.sigmaMonth ** 2 / 0.75 + pLevel + pGrowth * trendExposure(mid));
+      const trendK = pGrowth * trendAt[k]!;
+      const shock = Math.exp(s + lvl - shockBias + pLevel + trendK);
       let receipts = 0;
-      for (const r of m.receipts) {
-        const count = Math.max(1, recBase[k]! / r.everyDays);
-        const sd = r.amountSd / Math.sqrt(count);
-        const lost = largestOnRhythm && r.payer === m.largestPayer && k >= lossMonth ? 1 - lossCut : 1;
-        receipts += (r.amount / r.everyDays) * recBase[k]! * Math.exp(sd * rng.normal() - 0.5 * sd ** 2) * lost;
+      for (let ri = 0; ri < m.receipts.length; ri++) {
+        const sd = recSd[ri]![k]!;
+        const lost = recIsLargest[ri] && k >= lossMonth ? 1 - lossCut : 1;
+        receipts += recBaseAmt[ri]![k]! * Math.exp(sd * rng.normal() - 0.5 * sd ** 2) * lost;
       }
       const inf = m.baseDaily * mult[k]! * shock * (!largestOnRhythm && k >= lossMonth ? 1 - lossCut : 1)
-        + receipts * Math.exp(lvl + pLevel + pGrowth * trendExposure(mid));
+        + receipts * Math.exp(lvl + pLevel + trendK);
       inflowByMonth[k] = inf;
       let vatOut = 0;
       for (const v of vatDue) {
@@ -396,7 +410,6 @@ export function simulateMonthly(base: Model, nMonths: number, opts: SimOptions):
         vatOut += m.vat.effectiveRate * sum;
       }
       // the monthly run sums four or five supplier payments, so their week-to-week spread mostly averages out
-      const sdM = m.variableWeeklySd / Math.sqrt(4.33);
       const variable = ratio * inf * Math.exp(sdM * rng.normal() - 0.5 * sdM ** 2);
       const sur = inf - variable - fixedOther[k]! - lumpOut - vatOut;
       bal += sur - fixedDebt[k]! - fixedOwner[k]! + oneOff[k]!;

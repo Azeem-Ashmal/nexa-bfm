@@ -16,6 +16,22 @@ export function std(xs: ArrayLike<number>): number {
   return Math.sqrt(s / (xs.length - 1));
 }
 
+/** The k-th smallest value (0-based) of xs, found without sorting everything: the same number a full sort would put at index k. Reorders xs. */
+export function nthSmallest(xs: Float64Array, k: number): number {
+  let lo = 0, hi = xs.length - 1;
+  while (lo < hi) {
+    const pivot = xs[(lo + hi) >> 1]!;
+    let i = lo, j = hi;
+    while (i <= j) {
+      while (xs[i]! < pivot) i++;
+      while (xs[j]! > pivot) j--;
+      if (i <= j) { const t = xs[i]!; xs[i] = xs[j]!; xs[j] = t; i++; j--; }
+    }
+    if (k <= j) hi = j; else if (k >= i) lo = i; else return xs[k]!;
+  }
+  return xs[k]!;
+}
+
 /** Linear-interpolated quantile, q in [0, 1]. */
 export function quantile(xs: ArrayLike<number>, q: number): number {
   if (!xs.length) return 0;

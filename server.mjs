@@ -16,7 +16,7 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { dirname, extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { brotliCompressSync, gzipSync } from 'node:zlib';
+import { brotliCompressSync, constants, gzipSync } from 'node:zlib';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const asSite = process.argv.includes('--site');
@@ -60,6 +60,18 @@ const security = {
   'cross-origin-resource-policy': 'same-origin',
   ...(plain ? {} : { 'strict-transport-security': 'max-age=31536000; includeSubDomains' }),
 };
+// compressed bodies are kept (keyed by content), so a file is compressed once, not on every request
+const squeezed = new Map();
+const squeeze = (how, etag, raw) => {
+  const k = `${how}${etag}`;
+  let b = squeezed.get(k);
+  if (!b) {
+    b = how === 'br' ? brotliCompressSync(raw, { params: { [constants.BROTLI_PARAM_QUALITY]: 5 } }) : gzipSync(raw);
+    if (squeezed.size > 400) squeezed.clear();
+    squeezed.set(k, b);
+  }
+  return b;
+};
 const compressible = new Set(['.html', '.js', '.css', '.json', '.svg']);
 
 const handler = async (req, res) => {
@@ -80,8 +92,8 @@ const handler = async (req, res) => {
     let body = raw;
     if (compressible.has(ext) && raw.length > 1024) {
       const accept = String(req.headers['accept-encoding'] ?? '');
-      if (/\bbr\b/.test(accept)) { body = brotliCompressSync(raw); headers['content-encoding'] = 'br'; }
-      else if (/\bgzip\b/.test(accept)) { body = gzipSync(raw); headers['content-encoding'] = 'gzip'; }
+      if (/\bbr\b/.test(accept)) { body = squeeze('br', etag, raw); headers['content-encoding'] = 'br'; }
+      else if (/\bgzip\b/.test(accept)) { body = squeeze('gzip', etag, raw); headers['content-encoding'] = 'gzip'; }
     }
     headers['content-length'] = body.length;
     send(200, headers, body);
