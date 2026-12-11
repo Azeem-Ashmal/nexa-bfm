@@ -4,3 +4,4 @@ site/
 out/
 .claude/
 *.log
+.certs/
