@@ -67,29 +67,25 @@ export async function renderManage(el: HTMLElement, hooks: Hooks): Promise<void>
 
 async function listHtml(hooks: Hooks): Promise<string> {
   const mine = await listBusinesses();
-  const rows = mine.map((b) => {
+  const mockPill = '<span class="pill mock">Mock data</span>';
+  const own = mine.map((b) => {
     const d = dataOf(b).data;
     const range = d.lines.length ? `${d.lines[0]!.date} to ${d.lines[d.lines.length - 1]!.date}` : 'no statements yet';
-    return `<tr><td><b>${esc(b.profile.name)}</b><div class="small">${esc(b.profile.industryLine)}${b.profile.city ? ` · ${esc(b.profile.city)}` : ''}</div></td>
-      <td>${b.documents.length}</td><td>${nf.format(d.lines.length)}</td><td class="rng">${range}</td>
-      <td class="acts"><button class="btn" data-act="open" data-id="${b.id}"${d.lines.length ? '' : ' disabled'}>Open analysis</button>
-      <button class="btn ghost" data-act="detail" data-id="${b.id}">Manage</button></td></tr>`;
-  }).join('');
+    return `<tr><td><b>${esc(b.profile.name)}</b></td><td>${esc(b.profile.industryLine)}</td><td>${esc(b.profile.city)}</td><td>${nf.format(d.lines.length)}</td><td class="rng">${range}</td>
+      <td class="acts"><button class="btn ghost" data-act="detail" data-id="${b.id}">Manage</button>
+      <button class="btn" data-act="open" data-id="${b.id}"${d.lines.length ? '' : ' disabled'}>Open analysis</button></td></tr>`;
+  });
+  const mocks = hooks.mocks.map((m) => `<tr><td><b>${esc(m.name)}</b> ${mockPill}</td><td>${esc(m.industryLine)}</td><td>${esc(m.city)}</td><td>${nf.format(m.lines)}</td><td class="rng">–</td>
+    <td class="acts"><button class="btn ghost" data-act="open" data-id="${m.id}">Open analysis</button></td></tr>`);
   return `
-  <h2>Businesses</h2>
-  <p class="lead">Add a business, upload its bank statements, VAT returns and credit report, and every screen works on that data. The made-up businesses below stay for trying things out.</p>
+  <div class="rowhead"><div><h2>Businesses</h2>
+    <p class="lead" style="margin:0">Add a business, upload its bank statements, VAT returns and credit report, and every screen works from that data.</p></div>
+    <button class="btn" data-act="new">Add a business</button></div>
   ${flashHtml()}
   <div class="card notice"><b>Your files stay on this device.</b> They are read in this browser and kept in its storage; nothing is uploaded or sent anywhere.
     ${persistent ? 'Clearing the browser\'s site data deletes them, so download a backup from a business\'s page if you need one.' : '<span class="concern">This browser is not keeping storage (a private window?), so businesses will be lost when the tab closes.</span>'}</div>
-  <div class="rowhead"><h3>Your businesses</h3><button class="btn" data-act="new">Add a business</button></div>
-  <div class="card">${mine.length ? `<table><thead><tr><th>Business</th><th>Documents</th><th>Statement lines</th><th>Covers</th><th></th></tr></thead><tbody>${rows}</tbody></table>`
-    : '<p style="margin:0">No businesses of your own yet. <b>Add a business</b>, then upload its bank statement as a CSV file.</p>'}</div>
-  <div class="rowhead" style="margin-top:22px"><h3>Mock businesses <span class="pill mock">Made up</span></h3></div>
-  <div class="card"><p class="small" style="margin-top:0">These seven are generated sample data, not real companies. They exist to show what the tool does.</p>
-  <table><thead><tr><th>Business</th><th>Industry</th><th>City</th><th>Statement lines</th><th></th></tr></thead><tbody>
-  ${hooks.mocks.map((m) => `<tr><td><b>${esc(m.name)}</b> <span class="pill mock">Made up</span></td><td>${esc(m.industryLine)}</td><td>${esc(m.city)}</td><td>${nf.format(m.lines)}</td>
-    <td class="acts"><button class="btn ghost" data-act="open" data-id="${m.id}">Open analysis</button></td></tr>`).join('')}
-  </tbody></table></div>`;
+  <div class="card"><table class="list"><thead><tr><th>Business</th><th>Industry</th><th>City</th><th>Statement lines</th><th>Covers</th><th></th></tr></thead><tbody>${[...own, ...mocks].join('')}</tbody></table>
+    <p class="small" style="margin:12px 0 0">${mockPill} marks generated sample businesses, not real companies. ${mine.length ? '' : 'Use <b>Add a business</b> to upload a real one.'}</p></div>`;
 }
 
 const flashHtml = () => (flash ? `<div class="card flash ${flash.tone}">${esc(flash.text)}</div>` : '');
@@ -156,7 +152,7 @@ async function detailHtml(id: string, hooks: Hooks): Promise<string> {
     <td>${d.addedAt.slice(0, 10)}</td><td class="acts"><button class="btn ghost" data-act="deldoc" data-doc="${d.id}">Remove</button></td></tr>`).join('');
   return `
   <p style="margin:0 0 8px"><button class="btn ghost" data-act="list">← All businesses</button></p>
-  <h2>${esc(rec.profile.name)} <span class="pill own">Your data</span></h2>
+  <h2>${esc(rec.profile.name)}</h2>
   <p class="lead">Upload its documents below. Every screen then works from them. Figures are only as good as what is uploaded: months with no statement are left out, never counted as zero.</p>
   ${flashHtml()}
   <div class="grid half">
@@ -212,6 +208,7 @@ function mappingHtml(p: Pending): string {
   const col = (r: string[], f: Field) => (p.map[f] === undefined ? '' : r[p.map[f]!] ?? '');
   return `<div class="adddoc"><h3 style="margin-top:18px">Check the columns in ${esc(p.fileName)}</h3>
     <p class="small" style="margin-top:0">${nf.format(p.table.rows.length)} rows found. We guessed which column is which from the headings; correct any that are wrong.</p>
+    ${p.map.date === undefined || (p.map.amount === undefined && p.map.moneyIn === undefined && p.map.moneyOut === undefined) ? '<p class="small concern" style="margin:0 0 10px">We could not find the date or amount columns by their headings. Choose them below, or check this is a bank statement.</p>' : ''}
     <div class="form">${FIELD_NAMES.map(([f, name, hint]) => `<label>${name}${hint ? ` <span class="faint">(${hint})</span>` : ''}<select data-map="${f}">${opt(p.map[f])}</select></label>`).join('')}</div>
     <div class="form" style="margin-top:12px">
       <label>Account name<input id="m-account" value="${esc(p.account)}"></label>

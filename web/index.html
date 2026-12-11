@@ -13,14 +13,15 @@
     <div class="brand"><span class="mark">N</span><span>Nexa <b>BFM</b></span></div>
     <label class="picker">Business
       <select id="business"></select>
-      <span id="kind" class="pill mock">Mock data · made up</span>
+      <span id="kind" class="pill mock" title="A generated sample business, not a real company">Mock data</span>
     </label>
     <label class="picker" title="Stand on a past date: the model sees only what was known then">As of
       <input id="asofDate" type="date">
     </label>
     <div id="asof" class="asof"></div>
   </header>
-  <nav class="tabs" id="tabs">
+  <div class="tabwrap"><nav class="tabs" id="tabs">
+    <span class="thumb" aria-hidden="true"></span>
     <button data-tab="stand" class="on">Where you stand</button>
     <button data-tab="weeks">Next 13 weeks</button>
     <button data-tab="loan">Taking a loan</button>
@@ -29,9 +30,9 @@
     <button data-tab="lender">Lender's view</button>
     <button data-tab="change">What to change</button>
     <button data-tab="manage" class="manage">Businesses</button>
-  </nav>
+  </nav></div>
   </div>
-  <main id="main"><p class="busy">Working out the numbers…</p></main>
+  <main id="main"><div class="curtain" role="status" aria-live="polite"><div class="skel" aria-hidden="true"><i class="g gt"></i><i class="g gv"></i><div class="gr k"><i class="g"></i><i class="g"></i><i class="g"></i><i class="g"></i><i class="g"></i><i class="g"></i></div><div class="gr t"><i class="g"></i><i class="g"></i></div></div><div class="curtain-msg"><span class="dots"><i></i><i></i><i></i></span>Working out the numbers</div></div></main>
   <footer class="foot" id="foot"></footer>
   <script type="module" src="dist/web/app.js"></script>
 </body>
