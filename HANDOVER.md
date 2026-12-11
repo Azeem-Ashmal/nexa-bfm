@@ -11,16 +11,18 @@ Node 26 (developed and tested on it; the GitHub workflow uses it too; older vers
 ```
 npm install
 npm run all        # build, make the 7 sample businesses, analyse them, backtest, test
-npm run serve      # then open http://localhost:5180
+npm run serve      # then open https://localhost:5180 (self-signed certificate: trust it once)
 ```
 
 ### On GitHub Pages
 
-`.github/workflows/pages.yml` runs `npm run all` (tests and audit included) on every push and pull request. A push to `main` that passes is built with `npm run site` and deployed to Pages; any failure stops it and nothing is deployed. To switch it on: push this folder to a GitHub repository, then under Settings → Pages set Source to "GitHub Actions".
+`.github/workflows/pages.yml` runs `npm run all` (tests and audit included; its independent steps run in parallel via `run-all.mjs`, `npm run all:sequential` is the old one-by-one order) on every push and pull request. A push to `main` that passes is built with `npm run site` and deployed to Pages; any failure stops it and nothing is deployed. To switch it on: push this folder to a GitHub repository, then under Settings → Pages set Source to "GitHub Actions".
 
 - `npm run site` writes `site/`, containing only what the browser needs: the page, its stylesheet, the compiled engine and page script (no source maps), and the sample businesses. Source, tests, `out/` (reports, audit) and this file stay out.
-- `npm run serve:site` serves `site/` at http://localhost:5181/nexa-bfm/, a sub-folder like a Pages project site, to check it before pushing. Every path in the page is relative, so it works at the domain root and in a sub-folder.
+- `npm run serve:site` serves `site/` at https://localhost:5181/nexa-bfm/, a sub-folder like a Pages project site, to check it before pushing. Every path in the page is relative, so it works at the domain root and in a sub-folder.
 - **A Pages site is public** on GitHub Free, Pro and Team, even from a private repository; only Enterprise Cloud can restrict it. The businesses are generated, but the page shows Nexa's Scorecard grade cut-offs, which Bank settings it reads, Library calculation names and the calibration findings. Agree publication with the Nexa owners first. To keep the tests without a public site, delete the `upload-pages-artifact` step and the `deploy` job.
+
+The local server is encrypted by default (HTTPS, TLS 1.2+, security headers, GET/HEAD only, compression, ETag). It makes a self-signed localhost certificate in `.certs/` on first run; set `TLS_CERT` and `TLS_KEY` to use a real one, `HOST` to listen beyond localhost, or pass `--http` for plain HTTP behind a TLS proxy. GitHub Pages is served over HTTPS by GitHub.
 
 On real exports: put one `CustomerData` JSON per business in a folder, with an `index.json` listing `{ "id", "asOf" }`, then
 `node dist/backtest.js <folder>` (likewise `shocktest`, `portfolio`, `report`, `cli`). Results go to `out/`.
