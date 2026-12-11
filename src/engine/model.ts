@@ -27,6 +27,8 @@ const INDUSTRY_PRIORS: Record<string, Record<EventKey, number>> = {
   Wholesale: { 'pre-ramadan': 1.2, ramadan: 0.9, 'eid-al-fitr': 0.4, 'eid-al-adha': 0.5, 'national-holiday': 0.3 },
   'Automotive Repair Shops': { 'pre-ramadan': 1.0, ramadan: 0.85, 'eid-al-fitr': 0.5, 'eid-al-adha': 0.6, 'national-holiday': 0.6 },
 };
+/** The industry lines the model has its own seasonal figures for; any other line uses a neutral default. */
+export const INDUSTRY_LINES: string[] = Object.keys(INDUSTRY_PRIORS);
 const DEFAULT_PRIOR: Record<EventKey, number> = { 'pre-ramadan': 1.0, ramadan: 1.0, 'eid-al-fitr': 0.8, 'eid-al-adha': 0.85, 'national-holiday': 0.85 };
 
 /** How many observed days make a business's own pattern count as much as the industry's. */

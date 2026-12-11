@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Nexa BFM — forward and backward</title>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <link rel="stylesheet" href="web/app.css">
 </head>
 <body>
@@ -12,6 +13,7 @@
     <div class="brand"><span class="mark">N</span><span>Nexa <b>BFM</b></span></div>
     <label class="picker">Business
       <select id="business"></select>
+      <span id="kind" class="pill mock">Mock data · made up</span>
     </label>
     <label class="picker" title="Stand on a past date: the model sees only what was known then">As of
       <input id="asofDate" type="date">
@@ -26,6 +28,7 @@
     <button data-tab="stress">Stress test</button>
     <button data-tab="lender">Lender's view</button>
     <button data-tab="change">What to change</button>
+    <button data-tab="manage" class="manage">Businesses</button>
   </nav>
   </div>
   <main id="main"><p class="busy">Working out the numbers…</p></main>

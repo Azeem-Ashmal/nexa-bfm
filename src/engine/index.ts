@@ -53,6 +53,7 @@ export { checkInput, recomputeBalances, type InputCheck, type InputProblem } fro
 export { ownerBrief, JARGON, type OwnerBrief } from './brief.js';
 export { explainDefault, type Explanation, type Reason } from './explain.js';
 export { reviewAdvice, type AdviceReview } from './followup.js';
+export * from './ingest.js';
 export { scoreFeatures, nexaScore, gradeChances, suggestWeights, rankAgreement, updateGradeChances, buildCases, STAND_IN_CARD, NEXA_GRADES, FORWARD_ITEMS_FOR_NEXA, type NexaCard, type NexaCardItem, type ScoreFeatures, type GradeChance } from './nexacard.js';
 export { budgetRecall, permutationTest, psi, type Case, type BudgetRecall, type Permutation } from './validate.js';
 
