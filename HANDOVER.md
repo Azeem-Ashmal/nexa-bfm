@@ -26,7 +26,7 @@ The local server is encrypted by default (HTTPS, TLS 1.2+, security headers, GET
 
 ### Your own businesses (the Businesses tab)
 
-The page has a **Businesses** tab. The seven generated businesses are labelled **Made up** / **Mock data** everywhere. A person can add a business of their own, upload its documents, and every screen then runs on them.
+The page has a **Businesses** tab. The seven generated businesses carry a **Mock data** label (on the Businesses page, and beside the picker while one is selected). A person can add a business of their own, upload its documents, and every screen then runs on them.
 
 - **Bank statements (CSV):** columns are found from the headings (English or Arabic) and can be corrected before import; dates (day-first by default), numbers (commas, brackets, CR/DR), debit/credit or a single amount column, and a missing balance column (built from an opening balance) are handled. Several files and accounts are allowed; overlapping lines count once. Unreadable rows are counted and described, never guessed.
 - **VAT returns (CSV)**, **credit report (CSV)**, or a **full business file (JSON)** in the shape of `data/*.json`.

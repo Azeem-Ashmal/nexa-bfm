@@ -161,13 +161,9 @@ let stale = false;
 let mocks: MockEntry[] = [];
 const isMine = (id: string) => id.startsWith('u-');
 
-/** The small label beside the picker that says whether the business on screen is made up or the person's own data. */
+/** A "Mock data" label beside the picker, shown only while a sample business is selected. */
 function setKind(id: string): void {
-  const el = $('#kind');
-  const mine = isMine(id);
-  el.textContent = mine ? 'Your data' : 'Mock data · made up';
-  el.className = `pill ${mine ? 'own' : 'mock'}`;
-  el.title = mine ? 'Built from the documents you uploaded' : 'A generated sample business, not a real company';
+  $('#kind').hidden = isMine(id);
 }
 
 const wrapTables = (el: HTMLElement): void => {
@@ -184,8 +180,7 @@ async function buildPicker(selectId?: string): Promise<string> {
   const mine = await listBusinesses();
   const sel = $('#business') as HTMLSelectElement;
   const keep = selectId === undefined ? sel.value : selectId;
-  sel.innerHTML = (mine.length ? `<optgroup label="Your businesses">${mine.map((b) => `<option value="${b.id}">${esc(b.profile.name)}</option>`).join('')}</optgroup>` : '')
-    + `<optgroup label="Mock businesses (made up)">${mocks.map((m) => `<option value="${m.id}">${esc(m.name)} · mock</option>`).join('')}</optgroup>`;
+  sel.innerHTML = [...mine.map((b) => [b.id, b.profile.name]), ...mocks.map((m) => [m.id, m.name])].map(([id, name]) => `<option value="${id}">${esc(name!)}</option>`).join('');
   sel.value = Array.from(sel.options).some((o) => o.value === keep) ? keep : sel.options[0]!.value;
   setKind(sel.value);
   return sel.value;
@@ -211,6 +206,9 @@ const hooks: Hooks = {
   current: () => ($('#business') as HTMLSelectElement).value,
 };
 
+/** The loading curtain: a soft, blurred ghost of the page with a small frosted label. Only shows if loading takes a moment (see CSS). */
+const CURTAIN = '<div class="curtain" role="status" aria-live="polite"><div class="skel" aria-hidden="true"><i class="g gt"></i><i class="g gv"></i><div class="gr k"><i class="g"></i><i class="g"></i><i class="g"></i><i class="g"></i><i class="g"></i><i class="g"></i></div><div class="gr t"><i class="g"></i><i class="g"></i></div></div><div class="curtain-msg"><span class="dots"><i></i><i></i><i></i></span>Working out the numbers</div></div>';
+
 const empty = (id: string, why: string) => {
   state = null;
   $('#asof').textContent = '';
@@ -219,8 +217,10 @@ const empty = (id: string, why: string) => {
 };
 
 async function load(id: string, asOfWanted?: string): Promise<void> {
-  $('#main').innerHTML = '<p class="busy">Working out the numbers…</p>';
-  await new Promise((r) => setTimeout(r, 20));
+  $('#main').innerHTML = CURTAIN;
+  $('#main').classList.remove('enter');
+  // let the curtain paint before the heavy work starts
+  await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 30)));
   setKind(id);
   try {
     if (!loaded || loaded.id !== id) {
@@ -256,7 +256,9 @@ async function analyseAndShow(id: string, asOfWanted?: string): Promise<void> {
     ? { ...a.loanTemplate, amount: a.nexaSizingCheck.amount, tenorMonths: a.nexaSizingCheck.tenorMonths }
     : { ...a.loanTemplate, amount: Math.max(50_000, Math.round((a.safeLoan?.amount || 100_000) / 10_000) * 10_000) };
   state = { data, a, model, loan, assessed: null };
-  $('#asof').textContent = `${a.industryLine} · ${a.city} · figures to ${day(asOf)} ${asOf.slice(0, 4)}`;
+  const asofEl = $('#asof');
+  asofEl.classList.remove('swap'); void asofEl.offsetWidth; asofEl.classList.add('swap');
+  asofEl.textContent = [a.industryLine, a.city, `figures to ${day(asOf)} ${asOf.slice(0, 4)}`].filter((x) => x && x !== 'Other').join(' · ');
   const g = a.drivers.glm;
   $('#foot').innerHTML = `Model ${a.version} (${a.method === 'glm' ? 'quasi-Poisson GLM with credibility blending' : 'classic'}), Monte Carlo with parameter and process risk. `
     + `Ranges cover about 8 in 10 outcomes (widened ×${a.bandK.toFixed(2)}, set by testing past forecasts against what happened). `
@@ -271,6 +273,39 @@ function fill(el: HTMLElement, html: string): void {
   hideTip();
   el.innerHTML = html;
   wrapTables(el);
+  enter(el);
+}
+
+/** Let the headline figures settle into place: each number counts up from just below its value. Text is rebuilt with the same format, then restored exactly. */
+function settleNumbers(el: HTMLElement): void {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  el.querySelectorAll<HTMLElement>('.kpi .value').forEach((v) => {
+    const walker = document.createTreeWalker(v, NodeFilter.SHOW_TEXT);
+    let node: Text | null = null;
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) if (/\d/.test(n.nodeValue ?? '') && !/^\s*SAR\s*$/.test(n.nodeValue ?? '')) { node = n as Text; break; }
+    const m = node && /(-?)(\d[\d,]*)(\.\d+)?/.exec(node.nodeValue!);
+    if (!node || !m) return;
+    const original = node.nodeValue!;
+    const target = Number(`${m[2]!.replace(/,/g, '')}${m[3] ?? ''}`);
+    if (!Number.isFinite(target) || target === 0) return;
+    const dp = m[3] ? m[3].length - 1 : 0, grouped = m[2]!.includes(',');
+    const t0 = performance.now(), dur = 650;
+    const fmt = (x: number) => (grouped ? x.toLocaleString('en-US', { minimumFractionDigits: dp, maximumFractionDigits: dp }) : x.toFixed(dp));
+    const step = (now: number) => {
+      const k = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - k, 3);
+      node!.nodeValue = k >= 1 ? original : original.replace(m[0], `${m[1]}${fmt(target * (0.55 + 0.45 * e))}`);
+      if (k < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  });
+}
+
+/** Play the short fade-in on a view that has just been put on the page (skipped for people who ask for less motion, in CSS). */
+function enter(el: HTMLElement): void {
+  el.classList.remove('enter');
+  void el.offsetWidth;
+  el.classList.add('enter');
+  settleNumbers(el);
 }
 
 function go(to: string): void {
@@ -280,9 +315,22 @@ function go(to: string): void {
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
+/** Glide the white selector under the chosen tab. The first placement is instant; after that it moves with a soft spring. */
+function moveThumb(): void {
+  const bar = $('#tabs');
+  const thumb = bar.querySelector<HTMLElement>('.thumb')!;
+  const on = bar.querySelector<HTMLElement>('button.on');
+  if (!on) return;
+  thumb.style.width = `${on.offsetWidth}px`;
+  thumb.style.transform = `translateX(${on.offsetLeft}px)`;
+  on.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  requestAnimationFrame(() => thumb.classList.add('ready'));
+}
+
 function render(): void {
   document.querySelectorAll<HTMLButtonElement>('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
-  if (tab === 'manage') { void renderManage($('#main'), hooks).then(() => wrapTables($('#main'))); return; }
+  moveThumb();
+  if (tab === 'manage') { void renderManage($('#main'), hooks).then(() => { wrapTables($('#main')); enter($('#main')); }); return; }
   if (!state) return;
   const { a } = state;
   if (!a.forecast && tab !== 'stand') {
@@ -976,6 +1024,10 @@ async function start(): Promise<void> {
     if (m) { showManage({ v: 'detail', id: m.getAttribute('data-manage')! }); go('manage'); }
   });
   wireTips();
+  window.addEventListener('scroll', () => $('.bar').classList.toggle('lifted', window.scrollY > 4), { passive: true });
+  moveThumb();
+  window.addEventListener('resize', moveThumb);
+  void document.fonts?.ready.then(moveThumb);
   await load(first);
 }
 
