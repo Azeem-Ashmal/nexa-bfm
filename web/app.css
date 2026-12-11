@@ -142,6 +142,28 @@ svg text { font: 11px Inter, system-ui, sans-serif; fill: var(--faint); }
 .btn.ghost { background: #fff; color: var(--accent); }
 .btn.ghost:hover { background: var(--accent-soft); box-shadow: none; }
 
+/* ---------- businesses page, and the made-up / your-data labels */
+.pill.mock { background: #efe8f9; color: var(--alt); }
+.pill.own { background: #e3f4ea; color: var(--good); }
+#kind { white-space: nowrap; }
+.tabs .manage { margin-left: auto; }
+.tabs .manage::before { content: '＋ '; color: var(--faint); }
+.rowhead { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.rowhead h3 { margin: 0; }
+.notice { margin-bottom: 18px; background: var(--accent-soft); border-color: #c7d5f3; }
+.flash { margin-bottom: 16px; }
+.flash.good { border-left: 4px solid var(--good); } .flash.concern { border-left: 4px solid var(--concern); color: var(--concern); }
+td.acts { white-space: nowrap; } td.acts .btn { margin-left: 6px; }
+.btn[disabled] { opacity: .45; cursor: not-allowed; box-shadow: none; }
+.btn.danger { background: #fff; color: var(--concern); border-color: #e5b9b5; }
+.btn.danger:hover { background: #fbe4e2; box-shadow: none; }
+.adddoc { border-top: 1px solid var(--line2); margin-top: 16px; }
+.docnotes { margin: 4px 0 0; padding-left: 16px; font-weight: 400; }
+.faint { color: var(--faint); font-weight: 400; }
+textarea { font: inherit; font-size: 13.5px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--ink); resize: vertical; min-width: 0; }
+textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(36, 86, 199, .15); }
+code { background: var(--bg); padding: 1px 5px; border-radius: 4px; font-size: 12.5px; }
+
 @media (max-width: 900px) {
   .two, .half { grid-template-columns: 1fr; }
   main { padding: 18px 14px 32px; }
@@ -163,4 +185,5 @@ svg text { font: 11px Inter, system-ui, sans-serif; fill: var(--faint); }
   .picker { flex: 1 1 140px; }
   .picker select, .picker input { flex: 1; width: 100%; }
   .brand { width: 100%; }
+  .tabs .manage { margin-left: 0; }
 }

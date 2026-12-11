@@ -8,6 +8,8 @@ import {
   type Analysis, type CreditView, type CustomerData, type LoanAssessment, type LoanScenario, type LoanUse, type MatchedSchedule, type Model,
 } from '../engine/index.js';
 import { toDay, formatMonth } from '../engine/dates.js';
+import { dataOf, getBusiness, listBusinesses } from './store.js';
+import { renderManage, showManage, type Hooks, type MockEntry } from './manage.js';
 
 // ---------- formatting
 const nf = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
@@ -154,11 +156,92 @@ let state: State | null = null;
 let tab = 'stand';
 
 let loaded: { id: string; data: CustomerData } | null = null;
+/** The analysis on screen is out of date (a business was edited): rebuild it before the next analysis screen. */
+let stale = false;
+let mocks: MockEntry[] = [];
+const isMine = (id: string) => id.startsWith('u-');
+
+/** The small label beside the picker that says whether the business on screen is made up or the person's own data. */
+function setKind(id: string): void {
+  const el = $('#kind');
+  const mine = isMine(id);
+  el.textContent = mine ? 'Your data' : 'Mock data · made up';
+  el.className = `pill ${mine ? 'own' : 'mock'}`;
+  el.title = mine ? 'Built from the documents you uploaded' : 'A generated sample business, not a real company';
+}
+
+const wrapTables = (el: HTMLElement): void => {
+  el.querySelectorAll('table').forEach((t) => {
+    if (t.closest('.scroll, .tip-in')) return;
+    const box = document.createElement('div');
+    box.className = 'scroll';
+    t.replaceWith(box);
+    box.append(t);
+  });
+};
+
+async function buildPicker(selectId?: string): Promise<string> {
+  const mine = await listBusinesses();
+  const sel = $('#business') as HTMLSelectElement;
+  const keep = selectId === undefined ? sel.value : selectId;
+  sel.innerHTML = (mine.length ? `<optgroup label="Your businesses">${mine.map((b) => `<option value="${b.id}">${esc(b.profile.name)}</option>`).join('')}</optgroup>` : '')
+    + `<optgroup label="Mock businesses (made up)">${mocks.map((m) => `<option value="${m.id}">${esc(m.name)} · mock</option>`).join('')}</optgroup>`;
+  sel.value = Array.from(sel.options).some((o) => o.value === keep) ? keep : sel.options[0]!.value;
+  setKind(sel.value);
+  return sel.value;
+}
+
+const hooks: Hooks = {
+  get mocks() { return mocks; },
+  async refresh(selectId) {
+    const before = ($('#business') as HTMLSelectElement).value;
+    const now = await buildPicker(selectId);
+    if (now !== before || selectId === now) { loaded = null; state = null; }
+    stale = true;
+  },
+  open(id) {
+    const sel = $('#business') as HTMLSelectElement;
+    sel.value = id;
+    history.replaceState(null, '', `?b=${id}`);
+    tab = 'stand';
+    stale = false;
+    setKind(id);
+    void load(id);
+  },
+  current: () => ($('#business') as HTMLSelectElement).value,
+};
+
+const empty = (id: string, why: string) => {
+  state = null;
+  $('#asof').textContent = '';
+  $('#foot').textContent = '';
+  $('#main').innerHTML = `<div class="card"><h3>${esc(why)}</h3><p>Upload a bank statement for this business and every screen will work from it.</p><p><button class="btn" data-manage="${id}">Add documents</button></p></div>`;
+};
 
 async function load(id: string, asOfWanted?: string): Promise<void> {
   $('#main').innerHTML = '<p class="busy">Working out the numbers…</p>';
   await new Promise((r) => setTimeout(r, 20));
-  if (!loaded || loaded.id !== id) loaded = { id, data: (await (await fetch(`data/${id}.json`)).json()) as CustomerData };
+  setKind(id);
+  try {
+    if (!loaded || loaded.id !== id) {
+      if (isMine(id)) {
+        const rec = await getBusiness(id);
+        if (!rec) { empty(id, 'This business is no longer stored on this device'); return; }
+        loaded = { id, data: dataOf(rec).data };
+      } else loaded = { id, data: (await (await fetch(`data/${id}.json`)).json()) as CustomerData };
+    }
+    stale = false;
+    try { localStorage.setItem('bfm.last', id); } catch { /* storage refused: fine */ }
+    if (loaded.data.lines.length === 0) { empty(id, 'No bank statements yet'); return; }
+    await analyseAndShow(id, asOfWanted);
+  } catch (err) {
+    state = null;
+    $('#main').innerHTML = `<div class="card"><h3>This business could not be analysed</h3><p>${esc(err instanceof Error ? err.message : String(err))}</p><p class="small">Check the uploaded files on the <b>Businesses</b> page: the date and amount columns, and that the statement has some months of lines.</p><p><button class="btn" data-manage="${id}">Open the business</button></p></div>`;
+  }
+}
+
+async function analyseAndShow(id: string, asOfWanted?: string): Promise<void> {
+  if (!loaded) return;
   const latest = defaultAsOf(loaded.data);
   const asOf = asOfWanted && asOfWanted < latest ? asOfWanted : latest;
   const dateInput = $('#asofDate') as HTMLInputElement;
@@ -187,24 +270,20 @@ async function load(id: string, asOfWanted?: string): Promise<void> {
 function fill(el: HTMLElement, html: string): void {
   hideTip();
   el.innerHTML = html;
-  el.querySelectorAll('table').forEach((t) => {
-    if (t.closest('.scroll, .tip-in')) return;
-    const box = document.createElement('div');
-    box.className = 'scroll';
-    t.replaceWith(box);
-    box.append(t);
-  });
+  wrapTables(el);
 }
 
 function go(to: string): void {
   tab = to;
+  if (to !== 'manage' && (!state || stale)) { void load(($('#business') as HTMLSelectElement).value); window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
   render();
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
 function render(): void {
-  if (!state) return;
   document.querySelectorAll<HTMLButtonElement>('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
+  if (tab === 'manage') { void renderManage($('#main'), hooks).then(() => wrapTables($('#main'))); return; }
+  if (!state) return;
   const { a } = state;
   if (!a.forecast && tab !== 'stand') {
     fill($('#main'), `<div class="card"><h3>No forecast yet</h3><p>${esc(a.noForecastReason ?? '')}</p></div>`);
@@ -880,14 +959,22 @@ function wireTips(): void {
 
 // ---------- start
 async function start(): Promise<void> {
-  const index = (await (await fetch('data/index.json')).json()) as { id: string; name: string }[];
+  mocks = (await (await fetch('data/index.json')).json()) as MockEntry[];
   const sel = $('#business') as HTMLSelectElement;
-  sel.innerHTML = index.map((b) => `<option value="${b.id}">${esc(b.name)}</option>`).join('');
-  const first = new URLSearchParams(location.search).get('b') ?? index[0]!.id;
-  sel.value = first;
-  sel.addEventListener('change', () => { history.replaceState(null, '', `?b=${sel.value}`); void load(sel.value); });
+  let last: string | null = null;
+  try { last = localStorage.getItem('bfm.last'); } catch { /* ignore */ }
+  const first = await buildPicker(new URLSearchParams(location.search).get('b') ?? last ?? mocks[0]!.id);
+  sel.addEventListener('change', () => {
+    history.replaceState(null, '', `?b=${sel.value}`);
+    if (tab === 'manage') tab = 'stand';
+    void load(sel.value);
+  });
   ($('#asofDate') as HTMLInputElement).addEventListener('change', (e) => { const v = (e.target as HTMLInputElement).value; if (v) void load(sel.value, v); });
   document.querySelectorAll<HTMLButtonElement>('#tabs button').forEach((b) => b.addEventListener('click', () => go(b.dataset.tab!)));
+  document.addEventListener('click', (e) => {
+    const m = (e.target as Element).closest?.('[data-manage]');
+    if (m) { showManage({ v: 'detail', id: m.getAttribute('data-manage')! }); go('manage'); }
+  });
   wireTips();
   await load(first);
 }
