@@ -1,7 +1,7 @@
 // Assembles site/ for GitHub Pages: only what the browser needs, laid out as server.mjs serves it.
 // The page, its stylesheet, the compiled engine and page script (no source maps), and the sample businesses.
 // Source, tests, out/ (reports, audit), HANDOVER.md and the command-line tools stay out.
-import { cp, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -15,6 +15,13 @@ await cp(join(root, 'web', 'index.html'), join(site, 'index.html'));
 await cp(join(root, 'web', 'app.css'), join(site, 'web', 'app.css'));
 for (const d of ['web', 'engine']) await cp(join(root, 'dist', d), join(site, 'dist', d), { recursive: true, filter: noMaps });
 await cp(join(root, 'data'), join(site, 'data'), { recursive: true, filter: (src) => !/\.(csv|txt)$/.test(src) });
+// Start fetching the page's modules and its first data file straight away, instead of discovering them one import at a time.
+const modules = (await readdir(join(site, 'dist'), { recursive: true })).filter((f) => f.endsWith('.js') && !f.endsWith('worker.js')).sort().map((f) => `dist/${f.replaceAll('\\', '/')}`);
+const hints = [`<link rel="modulepreload" href="dist/web/app.js">`, ...modules.filter((m) => m !== 'dist/web/app.js').map((m) => `<link rel="modulepreload" href="${m}">`), `<link rel="preload" href="data/index.json" as="fetch" crossorigin>`].map((h) => `  ${h}\n`).join('');
+const html = await readFile(join(site, 'index.html'), 'utf8');
+await writeFile(join(site, 'index.html'), html.replace('</head>', `${hints}</head>`));
+// analyses worked out ahead of time (npm run precompute), so the sample businesses open without calculating
+await cp(join(root, 'out', 'precomputed'), join(site, 'precomputed'), { recursive: true }).catch(() => console.log('no out/precomputed: the page will calculate the sample businesses itself'));
 await writeFile(join(site, '.nojekyll'), ''); // serve files as they are, no Jekyll processing
 
 const count = async (dir) => (await readdir(dir, { recursive: true, withFileTypes: true })).filter((e) => e.isFile()).length;

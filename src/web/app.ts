@@ -3,10 +3,11 @@
  * server: nothing in it needs a back end.
  */
 import {
-  analyse, asKnownOn, assessLoan, buildModel, creditView, defaultAsOf, explainDefault, matchedSchedule, maxSafeLoan, reviewAdvice, CREDIT_DEFAULTS,
+  asKnownOn, CREDIT_DEFAULTS,
   type Explanation,
-  type Analysis, type CreditView, type CustomerData, type LoanAssessment, type LoanScenario, type LoanUse, type MatchedSchedule, type Model,
+  type Analysis, type CreditView, type CustomerData, type LoanAssessment, type LoanScenario, type LoanUse, type MatchedSchedule, type SafeLoan,
 } from '../engine/index.js';
+import { Computer, NEED_DATA, type LenderResult, type LoadResult, type Request } from './compute.js';
 import { toDay, formatMonth } from '../engine/dates.js';
 import { dataOf, getBusiness, listBusinesses } from './store.js';
 import { renderManage, showManage, type Hooks, type MockEntry } from './manage.js';
@@ -150,12 +151,43 @@ const legend = (items: [string, string][]) =>
 const kpi = (label: string, value: string, note = '', tone = '', src?: Src) =>
   `<div class="card kpi${src ? ' explained' : ''}"${src ? explain(src) : ''}><div class="label">${esc(label)}</div><div class="value ${tone}">${value.replace(/^SAR /, '<span class="cur">SAR</span>')}</div>${note ? `<div class="note">${note}</div>` : ''}</div>`;
 
+// ---------- heavy work happens off the page
+/** The numbers are worked out in a background worker so the page never freezes. If workers are unavailable the same code runs on the page. */
+let worker: Worker | null = null;
+let inline: Computer | null = null;
+let nextCall = 1;
+const waiting = new Map<number, { ok: (v: unknown) => void; fail: (e: Error) => void }>();
+function startWorker(): void {
+  try {
+    worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+    worker.onmessage = (e: MessageEvent<{ id: number; ok: boolean; value?: unknown; error?: string }>) => {
+      const w = waiting.get(e.data.id);
+      if (!w) return;
+      waiting.delete(e.data.id);
+      if (e.data.ok) w.ok(e.data.value); else w.fail(new Error(e.data.error));
+    };
+    worker.onerror = () => { worker = null; sent.clear(); inline ??= new Computer(); waiting.forEach((w) => w.fail(new Error('The background calculator stopped. Try again.'))); waiting.clear(); };
+  } catch { worker = null; }
+}
+function compute<T>(req: Request): Promise<T> {
+  if (worker) {
+    const id = nextCall++;
+    return new Promise<T>((ok, fail) => { waiting.set(id, { ok: ok as (v: unknown) => void, fail }); worker!.postMessage({ id, req }); });
+  }
+  inline ??= new Computer();
+  // give the page a moment to paint what it is showing before the calculation holds it up
+  return new Promise<T>((ok, fail) => setTimeout(() => { try { ok(inline!.handle(req) as T); } catch (e) { fail(e as Error); } }, 30));
+}
+/** Bumps each time a business's data is (re)read, so the calculator knows when it must be sent again. */
+let dataVersion = 0;
+const sent = new Set<string>();
+
 // ---------- state
-interface State { data: CustomerData; a: Analysis; model: Model; loan: LoanScenario; assessed: LoanAssessment | null }
+interface State { data: CustomerData; a: Analysis; review: LoadResult['review']; loan: LoanScenario; assessed: LoanAssessment | null }
 let state: State | null = null;
 let tab = 'stand';
 
-let loaded: { id: string; data: CustomerData } | null = null;
+let loaded: { id: string; ver: number; data: CustomerData; ready?: LoadResult | null } | null = null;
 /** The analysis on screen is out of date (a business was edited): rebuild it before the next analysis screen. */
 let stale = false;
 let mocks: MockEntry[] = [];
@@ -227,8 +259,15 @@ async function load(id: string, asOfWanted?: string): Promise<void> {
       if (isMine(id)) {
         const rec = await getBusiness(id);
         if (!rec) { empty(id, 'This business is no longer stored on this device'); return; }
-        loaded = { id, data: dataOf(rec).data };
-      } else loaded = { id, data: (await (await fetch(`data/${id}.json`)).json()) as CustomerData };
+        loaded = { id, ver: ++dataVersion, data: dataOf(rec).data };
+      } else {
+        // the analysis made when the site was built (if there is one) is fetched alongside the data, so a sample business opens at once
+        const [data, ready] = await Promise.all([
+          fetch(`data/${id}.json`).then((r) => r.json() as Promise<CustomerData>),
+          fetch(`precomputed/${id}.json`).then((r) => (r.ok ? (r.json() as Promise<LoadResult>) : null)).catch(() => null),
+        ]);
+        loaded = { id, ver: ++dataVersion, data, ready };
+      }
     }
     stale = false;
     try { localStorage.setItem('bfm.last', id); } catch { /* storage refused: fine */ }
@@ -242,20 +281,24 @@ async function load(id: string, asOfWanted?: string): Promise<void> {
 
 async function analyseAndShow(id: string, asOfWanted?: string): Promise<void> {
   if (!loaded) return;
-  const latest = defaultAsOf(loaded.data);
-  const asOf = asOfWanted && asOfWanted < latest ? asOfWanted : latest;
+  const key = `${loaded.id}#${loaded.ver}`;
+  const ask = (withData: boolean) => compute<LoadResult>({ kind: 'load', key, ...(withData ? { data: loaded!.data } : {}), ...(asOfWanted ? { asOf: asOfWanted } : {}), ...(loaded!.ready && !asOfWanted ? { ready: loaded!.ready } : {}) });
+  // the calculator keeps the last few businesses; send this one only if it may not have it, and again if it says it has let it go
+  const first = !sent.has(key);
+  sent.add(key);
+  const r = await ask(first).catch((e: Error) => (e.message === NEED_DATA ? ask(true) : Promise.reject(e)));
+  if (!loaded || loaded.id !== id) return; // the person moved on while it was being worked out
+  const { latest, asOf, a } = r;
   const dateInput = $('#asofDate') as HTMLInputElement;
   dateInput.max = latest;
   dateInput.value = asOf;
   // standing on a past date: the model sees only what was known then
   const data = asOf === latest ? loaded.data : asKnownOn(loaded.data, toDay(asOf));
-  const a = analyse(data, asOf, { paths: 1500, planPaths: 400 });
-  const model = buildModel(data, toDay(asOf));
   // the loan looked at first: Nexa's own indicative amount where Nexa has sized one, else the cash path's largest
   const loan: LoanScenario = a.nexaSizingCheck
     ? { ...a.loanTemplate, amount: a.nexaSizingCheck.amount, tenorMonths: a.nexaSizingCheck.tenorMonths }
     : { ...a.loanTemplate, amount: Math.max(50_000, Math.round((a.safeLoan?.amount || 100_000) / 10_000) * 10_000) };
-  state = { data, a, model, loan, assessed: null };
+  state = { data, a, review: r.review, loan, assessed: null };
   const asofEl = $('#asof');
   asofEl.classList.remove('swap'); void asofEl.offsetWidth; asofEl.classList.add('swap');
   asofEl.textContent = [a.industryLine, a.city, `figures to ${day(asOf)} ${asOf.slice(0, 4)}`].filter((x) => x && x !== 'Other').join(' · ');
@@ -531,16 +574,13 @@ function viewLender(): string {
 }
 
 function wireLender(): void {
-  window.setTimeout(() => {
-    const s = state!;
-    const cs = creditSettings();
-    const cv = creditView(s.model, s.loan, { paths: 800, bandK: s.a.bandK, ...cs });
-    const ms = matchedSchedule(s.model, s.loan, { paths: 500, bandK: s.a.bandK });
-    // the same paths as the lender's figure above, so the reasons start from exactly that default chance
-    const why = explainDefault(s.model, s.loan, { paths: 800, bandK: s.a.bandK, ...cs });
+  const s = state!;
+  const credit = creditSettings();
+  void compute<LenderResult>({ kind: 'lender', loan: s.loan, bandK: s.a.bandK, credit }).then(({ cv, ms, why }) => {
+    if (state !== s || tab !== 'lender') return; // the person has moved on
     const el = document.querySelector('#lender-out');
     if (el) fill(el as HTMLElement, reasonsCard(why, 'Why this loan\'s chance of default is what it is') + lenderResult(cv, ms) + forNexaCard(cv));
-  }, 30);
+  }).catch((e: Error) => { const el = document.querySelector('#lender-out'); if (el) el.innerHTML = `<div class="card"><p class="concern" style="margin:0">${esc(e.message)}</p></div>`; });
 }
 
 /** The lowest debt cover the bank accepts, as the analysis used it (Nexa's Bank settings, or the 1.25 stand-in). */
@@ -761,17 +801,18 @@ function readLoan(): LoanScenario {
   };
 }
 
-let loanTimer = 0;
+let loanRun = 0;
 function wireLoan(): void {
   const run = () => {
-    state!.loan = readLoan();
+    const s = state!;
+    s.loan = readLoan();
     $('#loan-out').innerHTML = '<p class="busy">Running the loan…</p>';
-    clearTimeout(loanTimer);
-    loanTimer = window.setTimeout(() => {
-      const s = state!;
-      s.assessed = assessLoan(s.model, s.loan, { paths: 800, bandK: s.a.bandK, debtCoverFloor: coverFloor() });
-      fill($('#loan-out'), loanResult(s.assessed));
-    }, 30);
+    const mine = ++loanRun;
+    void compute<LoanAssessment>({ kind: 'assess', loan: s.loan, bandK: s.a.bandK, debtCoverFloor: coverFloor() }).then((r) => {
+      if (mine !== loanRun || state !== s || tab !== 'loan') return; // a newer run (or another screen) has taken over
+      s.assessed = r;
+      fill($('#loan-out'), loanResult(r));
+    }).catch((e: Error) => { if (mine === loanRun) $('#loan-out').innerHTML = `<div class="card"><p class="concern" style="margin:0">${esc(e.message)}</p></div>`; });
   };
   document.querySelectorAll('#main .form input, #main .form select').forEach((el) => el.addEventListener('change', run));
   $('#l-run').addEventListener('click', run);
@@ -779,10 +820,13 @@ function wireLoan(): void {
     const s = state!;
     const as = s.a.audit.assumptions;
     const productMaximum = s.a.settingsSource.find((x) => x.setting === 'Product maximum')?.value;
-    const safe = maxSafeLoan(s.model, readLoan(), { paths: 500, bandK: s.a.bandK,
-      limits: { turnoverCapShare: Number(as.turnoverCapShare), debtCoverFloor: Number(as.debtCoverFloor), productMaximum: productMaximum === undefined ? undefined : Number(productMaximum) } });
-    ($('#l-amount') as HTMLInputElement).value = String(Math.max(10_000, safe.amount));
-    run();
+    const btn = $('#l-safe') as HTMLButtonElement;
+    btn.disabled = true;
+    void compute<SafeLoan>({ kind: 'safe', loan: readLoan(), bandK: s.a.bandK,
+      limits: { turnoverCapShare: Number(as.turnoverCapShare), debtCoverFloor: Number(as.debtCoverFloor), productMaximum: productMaximum === undefined ? undefined : Number(productMaximum) } })
+      .then((safe) => { if (state !== s || tab !== 'loan') return; ($('#l-amount') as HTMLInputElement).value = String(Math.max(10_000, safe.amount)); run(); })
+      .catch(() => { /* leave the amount as it was */ })
+      .finally(() => { btn.disabled = false; });
   });
   run();
 }
@@ -914,8 +958,7 @@ function viewChange(): string {
     ${chip('Chance of trouble', chance(b.probTrouble13), chance(e.probTrouble13), 'share of futures in trouble within 13 weeks')}
     ${chip('Largest safe loan', sar(b.safeLoan), sar(e.safeLoan), 'the loan search, run again with the change')}</div>`;
   const kindName = { measured: 'Measured', data: 'Data', habit: 'Habit' } as const;
-  const now = toDay(a.asOf);
-  const review = reviewAdvice(state!.data, now - 112, now, { paths: 600, bandK: a.bandK });
+  const review = state!.review;
   const fu = review ? `<div class="card" style="margin-top:14px">
     <h3>Did the last changes work? ${day(review.from)} to ${day(review.to)}</h3>
     <p style="margin:0 0 8px" class="${review.verdict === 'worse than forecast' ? 'concern' : review.verdict === 'no change made' ? '' : 'good'}">${esc(review.note)}</p>
@@ -1007,6 +1050,7 @@ function wireTips(): void {
 
 // ---------- start
 async function start(): Promise<void> {
+  startWorker();
   mocks = (await (await fetch('data/index.json')).json()) as MockEntry[];
   const sel = $('#business') as HTMLSelectElement;
   let last: string | null = null;

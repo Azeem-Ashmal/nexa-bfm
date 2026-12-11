@@ -32,7 +32,7 @@ const stage = async (names) => {
 const t0 = Date.now();
 await stage(['build']);
 await stage(['generate']);
-await stage(['test', 'backtest', 'shocktest', 'portfolio', 'nexacal', 'analyse']);
+await stage(['test', 'backtest', 'shocktest', 'portfolio', 'nexacal', 'analyse', 'precompute']);
 await stage(['report']);
 await stage(['audit']);
 console.log(`all steps passed in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
