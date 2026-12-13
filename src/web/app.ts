@@ -387,6 +387,54 @@ function render(): void {
 }
 
 // ---------- Where you stand
+/** A brief point, with its lead (the change or gap it names) in bold. */
+const pointHtml = (x: Analysis['brief']['points'][number]) =>
+  x.lead && x.text.startsWith(x.lead) ? `<b>${esc(x.lead)}</b>${esc(x.text.slice(x.lead.length))}` : esc(x.text);
+
+/** The owner's brief as a timeline (today, the low point, the check-in, what to do) and "How sure is this?". */
+function briefHtml(a: Analysis): string {
+  const b = a.brief;
+  const tone = b.tone === 'good' ? 'comfortable' : b.tone === 'watch' ? 'tight' : 'risky';
+  if (!b.stops.length) {
+    return `<div class="verdict ${tone}" style="margin-bottom:14px"><div class="h">${esc(b.headline)}</div>
+      <ul>${b.points.map((x) => `<li>${pointHtml(x)}</li>`).join('')}</ul></div>`;
+  }
+  const at = (place: string) => b.points.filter((x) => x.place === place);
+  const stops = b.stops.map((s) => `
+    <li class="tl-stop ${s.tone}">
+      <div class="tl-when">${esc(s.when)}</div>
+      <div class="tl-fig">${esc(s.figure)}</div>
+      ${s.caption ? `<div class="tl-cap">${esc(s.caption)}</div>` : ''}
+      ${at(s.id).map((x) => `<p>${pointHtml(x)}</p>`).join('')}
+    </li>`).join('');
+  const borrow = at('borrow').map((x) => `<p class="tl-borrow">${esc(x.text)}</p>`).join('');
+
+  // how sure: which of the last 12 months have a statement, and the gaps that hold the picture back
+  const p = a.position, dq = p.dataQuality;
+  const last12 = p.months.slice(-12);
+  const cells = last12.map((r) => `<li class="${r.held ? 'held' : 'gap'}"${pointTip(formatMonth(r.month), [['Statement', r.held ? 'held' : 'missing, left out of every average']])} tabindex="0">
+      <span class="sr">${esc(formatMonth(r.month))}: ${r.held ? 'held' : 'missing'}</span><i></i><span aria-hidden="true">${esc(formatMonth(r.month).slice(0, 3))}</span></li>`).join('');
+  const gaps = at('sure');
+  const missing = last12.length - dq.monthsHeld;
+  const caption = `${dq.monthsHeld} month${dq.monthsHeld === 1 ? '' : 's'} of statements held${missing > 0 ? ` · dashed: ${missing} missing` : ''}`;
+  const items = gaps.length
+    ? gaps.map((x) => `<li><span class="light ${x.tone ?? 'watch'}" aria-label="${x.tone === 'concern' ? 'Holds it back most' : 'Worth fixing'}"></span><span>${pointHtml(x)}</span></li>`).join('')
+    : `<li><span class="light good" aria-label="Fine"></span><span>A full year of statements from the main account: nothing is holding the picture back.</span></li>`;
+
+  return `
+  <div class="verdict ${tone} tl-head">${esc(b.headline)}</div>
+  <div class="card tl">
+    <ol class="tl-stops">${stops}</ol>
+    ${borrow}
+  </div>
+  <div class="card sure">
+    <h3>How sure is this?</h3>
+    <ol class="sure-strip" aria-label="Statements held for each of the last ${last12.length} months">${cells}</ol>
+    <div class="sure-cap">${esc(caption)}</div>
+    <ul class="sure-items">${items}</ul>
+  </div>`;
+}
+
 function viewStand(): string {
   const { a } = state!;
   const p = a.position;
@@ -411,10 +459,7 @@ function viewStand(): string {
   } satisfies Record<string, Src>;
   return `
   <h2>Where ${esc(a.name)} stands today</h2>
-  <div class="verdict ${a.brief.tone === 'good' ? 'comfortable' : a.brief.tone === 'watch' ? 'tight' : 'risky'}" style="margin-bottom:14px">
-    <div class="h">${esc(a.brief.headline)}</div>
-    <ul>${a.brief.points.map((x) => `<li>${esc(x.text)}</li>`).join('')}</ul>
-  </div>
+  ${briefHtml(a)}
   <p class="lead">The detail behind it, read from the bank statements, VAT returns and credit report held in Nexa. Averages are over the last full months held; a month with no statement is left out, never counted as zero.</p>
   <div class="grid kpis">
     ${kpi('Cash in the bank now', sar(p.cash), p.overdraftLimit ? `overdraft limit ${sar(p.overdraftLimit)}` : 'no overdraft', p.cash < 0 ? 'concern' : '', src.cash)}
