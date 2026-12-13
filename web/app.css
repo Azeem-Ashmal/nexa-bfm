@@ -322,3 +322,45 @@ html { scroll-behavior: smooth; scroll-padding-top: 130px; }
   .picker select, .picker input { flex: 1; width: 100%; }
   .brand { width: 100%; }
 }
+
+/* Where you stand: the owner's brief as a timeline, then "How sure is this?" */
+.tl-head { font-size: 17px; font-weight: 650; letter-spacing: -.3px; margin-bottom: 12px; }
+.tl { margin-bottom: 12px; }
+.tl-stops { list-style: none; margin: 0; padding: 0; display: grid; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; }
+.tl-stop { position: relative; padding: 22px 18px 0 0; border-top: 3px solid var(--line); font-size: 13px; color: #3a3a3c; }
+.tl-stop::before { content: ''; position: absolute; top: -10.5px; left: 0; width: 18px; height: 18px; border-radius: 50%; background: #fff; border: 3px solid; box-sizing: border-box; }
+.tl-stop.concern { border-top-color: rgba(215, 0, 21, .35); } .tl-stop.concern::before { border-color: var(--concern); }
+.tl-stop.watch { border-top-color: rgba(178, 80, 0, .35); } .tl-stop.watch::before { border-color: var(--watch); }
+.tl-stop.good { border-top-color: rgba(36, 138, 61, .35); } .tl-stop.good::before { border-color: var(--good); }
+.tl-when { font-size: 11.5px; font-weight: 650; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.tl-stop.concern .tl-when, .tl-stop.concern .tl-fig { color: var(--concern); }
+.tl-stop.watch .tl-when { color: var(--watch); }
+.tl-stop.good .tl-when { color: var(--good); }
+.tl-fig { font-size: 20px; font-weight: 650; letter-spacing: -.3px; color: var(--ink); margin-top: 2px; font-variant-numeric: tabular-nums; }
+.tl-cap { color: var(--muted); font-size: 12.5px; }
+.tl-stop p { margin: 8px 0 0; }
+.tl-borrow { margin: 16px 0 0; padding-top: 12px; border-top: 1px solid var(--line2); font-size: 13px; }
+.sure { margin-bottom: 18px; }
+.sure h3 { margin-top: 0; }
+.sure-strip { list-style: none; margin: 0; padding: 0; display: flex; gap: 4px; }
+.sure-strip li { position: relative; flex: 1; min-width: 0; text-align: center; font-size: 11px; color: var(--faint); border-radius: 4px; cursor: default; }
+.sure-strip li i { display: block; height: 22px; border-radius: 4px; background: var(--good); margin-bottom: 3px; }
+.sure-strip li.gap i { background: none; border: 1.5px dashed var(--concern); box-sizing: border-box; }
+.sure-strip li.gap { color: var(--concern); font-weight: 600; }
+.sure-strip li:hover i, .sure-strip li.pinned i { box-shadow: 0 0 0 2px var(--accent-soft); }
+.sure-cap { color: var(--muted); font-size: 12px; margin: 6px 0 12px; }
+.sure-items { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; font-size: 13px; color: #3a3a3c; }
+.sure-items li { display: flex; gap: 10px; }
+.light { flex: none; width: 10px; height: 10px; margin-top: 5px; border-radius: 50%; }
+.light.concern { background: var(--concern); } .light.watch { background: var(--watch); } .light.good { background: var(--good); }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+@media (max-width: 720px) {
+  .tl-stops { grid-auto-flow: row; gap: 0; }
+  .tl-stop { border-top: 0; border-left: 3px solid var(--line); padding: 0 0 18px 20px; }
+  .tl-stop:last-child { padding-bottom: 0; }
+  .tl-stop::before { top: 0; left: -10.5px; }
+  .tl-stop.concern { border-left-color: rgba(215, 0, 21, .35); }
+  .tl-stop.watch { border-left-color: rgba(178, 80, 0, .35); }
+  .tl-stop.good { border-left-color: rgba(36, 138, 61, .35); }
+  .sure-strip li span[aria-hidden] { font-size: 9.5px; }
+}

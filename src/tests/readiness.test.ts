@@ -34,6 +34,25 @@ test('owner brief: plain words, short sentences, how / when / what for every bus
   }
 });
 
+test('owner brief timeline: today first, stops in date order, every point shown once', () => {
+  for (const id of IDS) {
+    const d = load(id);
+    const a = analyse(d, defaultAsOf(d), fast);
+    const b = a.brief;
+    const ids = b.stops.map((s) => s.id);
+    assert.equal(ids[0], 'today', `${id}: ${ids}`);
+    assert.ok(ids.includes('low'), `${id}: no low point`);
+    assert.equal(new Set(ids).size, ids.length, `${id}: a stop twice: ${ids}`);
+    if (ids.includes('act')) assert.equal(ids.at(-1), 'act', `${id}: ${ids}`);
+    const shown = new Set<string>([...ids, 'sure', 'borrow']);
+    for (const p of b.points) assert.ok(shown.has(p.place), `${id}: "${p.text}" sits on a stop that is not shown (${p.place})`);
+    for (const p of b.points) if (p.lead) assert.ok(p.text.startsWith(p.lead), `${id}: lead is not the start of "${p.text}"`);
+    const text = b.stops.map((s) => `${s.when} ${s.figure} ${s.caption}`).join(' ');
+    assert.ok(!/NaN|undefined|null|Infinity/.test(text), `${id}: ${text}`);
+    for (const w of JARGON) assert.ok(!new RegExp(`\\b${w.trim().replace(/[-]/g, '\\-')}\\b`, 'i').test(text), `${id}: timeline uses "${w}"`);
+  }
+});
+
 test('owner brief still speaks plainly when there is too little data', () => {
   const d = load('bakery');
   const cut = toDay(addDays(defaultAsOf(d), -0));
