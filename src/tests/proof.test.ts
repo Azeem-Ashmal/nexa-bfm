@@ -7,6 +7,7 @@ import { asKnownOn } from '../engine/ae.js';
 import { toDay } from '../engine/dates.js';
 import { buildModel } from '../engine/model.js';
 import { calibrateChance, fitChanceCurve } from '../engine/chance.js';
+import { simulateDaily } from '../engine/simulate.js';
 
 test('oracle futures: same history before the fork, different futures after it, sample data unchanged', () => {
   const spec = SPECS.find((s) => s.id === 'distributor')!;
@@ -44,4 +45,18 @@ test('chance calibration: isotonic, keeps the order, undoes a squash, and is a n
   assert.ok(Math.abs(calibrateChance(0.3 + 0.45 * 0.05, curve) - 0.05) < 0.03);
   assert.ok(Math.abs(calibrateChance(0.3 + 0.45 * 0.9, curve) - 0.9) < 0.03);
   assert.equal(calibrateChance(0.42, null), 0.42);
+});
+
+test('credit-sales timing: the distributor pays suppliers ahead of its customers, and the forecast stays sound', () => {
+  const data = JSON.parse(readFileSync('data/distributor.json', 'utf8'));
+  const asOf = toDay('2026-12-01');
+  const m = buildModel(data, asOf, { method: 'glm' });
+  const old = buildModel(data, asOf, { method: 'glm', supplierLead: false });
+  assert.ok(m.supplierLagDays < 0, `a business paid 30–45 days after it sells pays suppliers ahead of money in (got ${m.supplierLagDays})`);
+  assert.ok(old.supplierLagDays >= 0, 'with the option off, delays stay at 0–21 days');
+  const sim = simulateDaily(m, 91, { paths: 200 });
+  assert.ok(sim.balance.every(Number.isFinite), 'no NaN or Infinity in any future');
+  const sum = (xs: Float64Array) => xs.reduce((s, x) => s + x, 0);
+  const share = sum(sim.meanVariable) / sum(sim.meanInflow);
+  assert.ok(Math.abs(share - m.variableRatio) < 0.15, `suppliers still take about the fitted share of money in (${share.toFixed(2)} vs ${m.variableRatio.toFixed(2)})`);
 });

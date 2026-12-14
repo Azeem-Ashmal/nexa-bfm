@@ -22,7 +22,7 @@ export const MODEL_VERSION = 'bfm-0.2';
  * Fitted by the walk-forward backtest (npm run backtest) so 8 in 10 real outcomes land inside P10–P90.
  * The GLM needs less: its parameter risk already accounts for much of what the classic model leaves out.
  */
-export const BAND_K: Record<'glm' | 'classic', number> = { glm: 1.3, classic: 1.45 };
+export const BAND_K: Record<'glm' | 'classic', number> = { glm: 1.4, classic: 1.5 };
 export const DEFAULT_BAND_K = BAND_K.glm;
 
 /**
@@ -163,7 +163,7 @@ export function simulateDaily(base: Model, days: number, opts: SimOptions): Dail
   // slow drift of the level: about 0.6 of one block's wobble over the 13 weeks, never more than 25% in all
   const tauBlock = Math.min(0.25 / Math.sqrt(91 / B), (0.6 * m.sigmaWeek) / Math.sqrt(91 / B));
   const pLoss = yearlyLossChance(m) * (days / 365);
-  const lag = m.supplierLagDays, win = m.supplierWindowDays;
+  const lag = m.supplierLagDays, win = m.supplierWindowDays, lead = lag < 0;
   const pre = m.recentInflows.length;
 
   const balance = new Float64Array(P * days);
@@ -205,11 +205,8 @@ export function simulateDaily(base: Model, days: number, opts: SimOptions): Dail
     let other = 0;
     // large one-offs: this future's own frequency (Gamma posterior, parameter risk), lognormal sizes
     const lumpRate = m.lumps ? rng.gamma(m.lumps.seen + 0.5) / m.lumps.weeks / 7 : 0;
-    for (let i = 0; i < days; i++) {
+    const inflowStep = (i: number): number => {
       const d = asOf + i;
-      if (i % 7 === 0) other = Math.max(0, m.otherSmallWeekly + 0.5 * m.otherWeeklySd * rng.normal()) / 7;
-      let lump = 0;
-      if (lumpRate > 0) for (let n = rng.poisson(lumpRate); n > 0; n--) lump += Math.exp(m.lumps!.logMean + m.lumps!.logSd * rng.normal());
       if (i % B === 0) {
         // weekly blocks replay four real weeks in a row; 4-week blocks are drawn one at a time
         if (B === 28 || (i / B) % 4 === 0) block = rng.int(R);
@@ -222,11 +219,28 @@ export function simulateDaily(base: Model, days: number, opts: SimOptions): Dail
       inflowTotal[p]! += inf;
       inflowByWeek[p * W + Math.floor(i / 7)]! += inf;
       buf[pre + i] = inf;
+      meanInflow[i]! += inf / P;
+      return inf;
+    };
+    // a business that sells on credit pays its suppliers before its customers pay it: the money in a supplier
+    // payment follows comes later, so this future's money in is drawn first (past the horizon: its last 4 weeks' pace)
+    let tail = 0;
+    if (lead) {
+      for (let i = 0; i < days; i++) inflowStep(i);
+      for (let i = Math.max(0, days - 28); i < days; i++) tail += buf[pre + i]!;
+      tail /= Math.min(28, days);
+    }
+    for (let i = 0; i < days; i++) {
+      const d = asOf + i;
+      if (i % 7 === 0) other = Math.max(0, m.otherSmallWeekly + 0.5 * m.otherWeeklySd * rng.normal()) / 7;
+      let lump = 0;
+      if (lumpRate > 0) for (let n = rng.poisson(lumpRate); n > 0; n--) lump += Math.exp(m.lumps!.logMean + m.lumps!.logSd * rng.normal());
+      const inf = lead ? buf[pre + i]! : inflowStep(i);
       let out = fixed[i]! + other + lump;
       let variable = 0;
       if (weekday(d) === m.supplierDay) {
         let s = 0;
-        for (let k = pre + i - lag - win; k < pre + i - lag; k++) if (k >= 0) s += buf[k]!;
+        for (let k = pre + i - lag - win; k < pre + i - lag; k++) if (k >= 0) s += k < pre + days ? buf[k]! : tail;
         s *= 7 / win;
         variable = ratio * s * Math.exp(m.variableWeeklySd * rng.normal() - 0.5 * m.variableWeeklySd ** 2);
         out += variable;
@@ -246,7 +260,6 @@ export function simulateDaily(base: Model, days: number, opts: SimOptions): Dail
       }
       bal += inf - out - vatOut + oneOff[i]!;
       balance[p * days + i] = bal;
-      meanInflow[i]! += inf / P;
       meanVariable[i]! += variable / P;
       meanOther[i]! += (other + lump) / P;
       meanVat[i]! += vatOut / P;
