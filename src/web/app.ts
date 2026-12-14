@@ -16,10 +16,20 @@ import { renderManage, showManage, type Hooks, type MockEntry } from './manage.j
 const nf = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
 const sar = (x: number | null | undefined) => (x === null || x === undefined || !Number.isFinite(x) ? '–' : `SAR ${nf.format(Math.round(x))}`);
 const num = (x: number | null | undefined) => (x === null || x === undefined || !Number.isFinite(x) ? '–' : nf.format(Math.round(x)));
-const short = (x: number) => {
-  const a = Math.abs(x);
-  return a >= 1e6 ? `${(x / 1e6).toFixed(1)}m` : a >= 1e3 ? `${Math.round(x / 1e3)}k` : a >= 20 ? `${Math.round(x)}` : `${x.toFixed(1)}`;
-};
+/** Axis labels that are all different: more decimals are added until no two ticks read the same. */
+function axisLabels(vals: number[], unit = ''): string[] {
+  const top = Math.max(...vals.map(Math.abs));
+  const one = (x: number, dp: number) => {
+    const a = Math.abs(x);
+    if (a < 1e-9) return '0';
+    return a >= 1e6 || (top >= 1e6 && a >= 1e5) ? `${(x / 1e6).toFixed(Math.max(1, dp))}m` : a >= 1e3 ? `${(x / 1e3).toFixed(Math.max(0, dp - 1))}k` : x.toFixed(a >= 20 ? Math.max(0, dp - 1) : Math.max(1, dp));
+  };
+  for (let dp = 1; dp <= 4; dp++) {
+    const out = vals.map((v) => one(v, dp));
+    if (new Set(out).size === out.length) return out.map((t) => `${t}${t === '0' ? '' : unit}`);
+  }
+  return vals.map((v) => `${one(v, 4)}${unit}`);
+}
 const pct = (x: number | null | undefined, dp = 1) => (x === null || x === undefined || !Number.isFinite(x) ? '–' : `${(x * 100).toFixed(dp)}%`);
 const chance = (p: number) => (p < 0.005 ? 'under 1%' : p > 0.995 ? 'over 99%' : `${Math.round(p * 100)}%`);
 const ordinal = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] ?? 'th'}`;
@@ -58,35 +68,62 @@ interface ChartOpts {
   compare?: { p50: number[]; label: string };
   rules?: { value: number; label: string; tone: 'zero' | 'limit' | 'safety' }[];
   height?: number;
+  /** Fix the vertical range (and so the gridlines), for charts of a share or a chance. */
+  domain?: [number, number];
+  ticks?: number;
+  /** Written after each axis figure, such as %. */
+  unit?: string;
   /** How a value reads in the hover tip (default: whole riyals). */
   fmt?: (v: number) => string;
   /** Rows of the hover tip for forecast point i, in place of the default most-likely-and-range rows. */
   tip?: (i: number) => [string, string][];
 }
-function bandChart(s: BandSeries, o: ChartOpts = {}): string {
-  const W = 900, H = o.height ?? 300, L = 64, R = 16, T = 14, B = 30;
+/** Charts are drawn at the width they are shown at, so their text and lines are the same size on every chart and every screen. */
+const chartFns = new Map<number, (w: number) => string>();
+let chartSeq = 0;
+function chart(height: number, draw: (w: number) => string): string {
+  const id = ++chartSeq;
+  chartFns.set(id, draw);
+  if (chartFns.size > 600) chartFns.delete(chartFns.keys().next().value!);
+  return `<div class="chart" data-cid="${id}" style="min-height:${height}px"></div>`;
+}
+const bandChart = (s: BandSeries, o: ChartOpts = {}): string => chart(o.height ?? 300, (w) => drawBand(w, s, o));
+const barChart = (labels: string[], series: { values: number[]; color: string; name: string }[], height = 240, fmt: (v: number) => string = num, unit = ''): string =>
+  chart(height, (w) => drawBars(w, labels, series, height, fmt, unit));
+const labelStep = (labels: string[], room: number) => {
+  const widest = Math.max(...labels.map((l) => l.length), 1) * 6.3 + 22;
+  return Math.max(1, Math.ceil(labels.length / Math.max(2, Math.floor(room / widest))));
+};
+
+function drawBand(W: number, s: BandSeries, o: ChartOpts): string {
+  const H = o.height ?? 300, R = 16, T = 14, B = 30;
   const fmt = o.fmt ?? num;
   const past = o.past ?? { labels: [], values: [] };
   const n = past.labels.length + s.labels.length;
   const data = [...past.values, ...s.p10, ...s.p90, ...(o.compare?.p50 ?? [])];
   let lo = Math.min(...data), hi = Math.max(...data);
-  // show a reference line only when it is near the data, so a healthy business's band is not flattened
-  const near = (v: number) => v >= lo - (hi - lo) * 0.6 && v <= hi + (hi - lo) * 0.6;
-  o = { ...o, rules: (o.rules ?? []).filter((r) => near(r.value)) };
-  for (const r of o.rules!) { lo = Math.min(lo, r.value); hi = Math.max(hi, r.value); }
-  const pad = (hi - lo) * 0.08 || 1;
-  lo -= pad; hi += pad;
+  if (o.domain) { [lo, hi] = o.domain; }
+  else {
+    // show a reference line only when it is near the data, so a healthy business's band is not flattened
+    const near = (v: number) => v >= lo - (hi - lo) * 0.6 && v <= hi + (hi - lo) * 0.6;
+    o = { ...o, rules: (o.rules ?? []).filter((r) => near(r.value)) };
+    for (const r of o.rules!) { lo = Math.min(lo, r.value); hi = Math.max(hi, r.value); }
+    const pad = (hi - lo) * 0.08 || 1;
+    lo -= pad; hi += pad;
+  }
+  const ticks = o.ticks ?? 5;
+  const tickVals = Array.from({ length: ticks + 1 }, (_, k) => lo + ((hi - lo) * k) / ticks);
+  const tickText = axisLabels(tickVals, o.unit ?? '');
+  const L = Math.ceil(Math.max(...tickText.map((t) => t.length)) * 6.4) + 18;
   const x = (i: number) => L + (i / Math.max(1, n - 1)) * (W - L - R);
   const y = (v: number) => T + (1 - (v - lo) / (hi - lo)) * (H - T - B);
   const off = past.labels.length;
-  const ticks = 5;
   let g = '';
-  for (let k = 0; k <= ticks; k++) {
-    const v = lo + ((hi - lo) * k) / ticks;
-    g += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="#edf0f5"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end">${short(v)}</text>`;
-  }
+  tickVals.forEach((v, k) => {
+    g += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="#edf0f5"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end">${tickText[k]}</text>`;
+  });
   const labels = [...past.labels, ...s.labels];
-  const every = Math.ceil(n / 9);
+  const every = labelStep(labels, W - L - R);
   labels.forEach((lb, i) => { if (i % every === 0) g += `<text x="${x(i)}" y="${H - 10}" text-anchor="${x(i) > W - R - 24 ? 'end' : 'middle'}">${esc(lb)}</text>`; });
   const path = (vals: number[], start: number) => vals.map((v, i) => `${i ? 'L' : 'M'}${x(start + i).toFixed(1)},${y(v).toFixed(1)}`).join('');
   const area = (a: number[], b: number[], start: number) =>
@@ -120,27 +157,30 @@ function bandChart(s: BandSeries, o: ChartOpts = {}): string {
   return `<svg viewBox="0 0 ${W} ${H}" role="img">${g}</svg>`;
 }
 
-function barChart(labels: string[], series: { values: number[]; color: string; name: string }[], height = 240, fmt: (v: number) => string = num): string {
-  const W = 900, H = height, L = 64, R = 10, T = 12, B = 28;
+function drawBars(W: number, labels: string[], series: { values: number[]; color: string; name: string }[], H: number, fmt: (v: number) => string, unit: string): string {
+  const R = 10, T = 12, B = 28;
   const all = series.flatMap((s) => s.values).concat(0);
   let lo = Math.min(...all), hi = Math.max(...all);
   const pad = (hi - lo) * 0.08 || 1;
   hi += pad; if (lo < 0) lo -= pad;
+  const tickVals = Array.from({ length: 5 }, (_, k) => lo + ((hi - lo) * k) / 4);
+  const tickText = axisLabels(tickVals, unit);
+  const L = Math.ceil(Math.max(...tickText.map((t) => t.length)) * 6.4) + 18;
   const y = (v: number) => T + (1 - (v - lo) / (hi - lo)) * (H - T - B);
   const n = labels.length, slot = (W - L - R) / n, bw = (slot * 0.74) / series.length;
+  const every = labelStep(labels, W - L - R);
   let g = '';
-  for (let k = 0; k <= 4; k++) {
-    const v = lo + ((hi - lo) * k) / 4;
-    g += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="#edf0f5"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end">${short(v)}</text>`;
-  }
+  tickVals.forEach((v, k) => {
+    g += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="#edf0f5"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end">${tickText[k]}</text>`;
+  });
   g += `<line x1="${L}" x2="${W - R}" y1="${y(0)}" y2="${y(0)}" stroke="#9aa2b1"/>`;
   labels.forEach((lb, i) => {
     series.forEach((s, j) => {
       const v = s.values[i]!;
       const x0 = L + i * slot + slot * 0.13 + j * bw;
-      g += `<rect x="${x0}" y="${Math.min(y(v), y(0))}" width="${bw - 1}" height="${Math.abs(y(v) - y(0))}" fill="${v < 0 ? 'var(--concern)' : s.color}" rx="1.5"/>`;
+      g += `<rect x="${x0}" y="${Math.min(y(v), y(0))}" width="${Math.max(1, bw - 1)}" height="${Math.abs(y(v) - y(0))}" fill="${v < 0 ? 'var(--concern)' : s.color}" rx="1.5"/>`;
     });
-    if (i % Math.ceil(n / 12) === 0) g += `<text x="${L + i * slot + slot / 2}" y="${H - 9}" text-anchor="middle">${esc(lb)}</text>`;
+    if (i % every === 0) g += `<text x="${L + i * slot + slot / 2}" y="${H - 9}" text-anchor="middle">${esc(lb)}</text>`;
     g += `<g class="hit bar"${pointTip(lb, series.map((s) => [s.name, fmt(s.values[i]!)]))}><rect x="${L + i * slot}" y="${T}" width="${slot}" height="${H - T - B}"/></g>`;
   });
   return `<svg viewBox="0 0 ${W} ${H}" role="img">${g}</svg>`;
@@ -343,6 +383,28 @@ function settleNumbers(el: HTMLElement): void {
   });
 }
 
+/** Fill each chart placeholder at its real width, and again if that width changes (window resized, phone turned). */
+function paintChart(el: HTMLElement, width: number): void {
+  const w = Math.round(width);
+  if (w < 120 || el.dataset.w === String(w)) return;
+  const draw = chartFns.get(Number(el.dataset.cid));
+  if (!draw) return;
+  const again = el.dataset.w !== undefined;
+  el.dataset.w = String(w);
+  el.innerHTML = draw(w);
+  if (again) (el.firstElementChild as SVGElement | null)?.style.setProperty('animation', 'none');
+}
+function watchCharts(): void {
+  const sizes = new ResizeObserver((entries) => { for (const e of entries) paintChart(e.target as HTMLElement, e.contentRect.width); });
+  const scan = () => document.querySelectorAll<HTMLElement>('#main .chart:not([data-seen])').forEach((el) => {
+    el.dataset.seen = '1';
+    paintChart(el, el.clientWidth);
+    sizes.observe(el);
+  });
+  new MutationObserver(scan).observe($('#main'), { childList: true, subtree: true });
+  scan();
+}
+
 /** Play the short fade-in on a view that has just been put on the page (skipped for people who ask for less motion, in CSS). */
 function enter(el: HTMLElement): void {
   el.classList.remove('enter');
@@ -366,8 +428,14 @@ function moveThumb(): void {
   if (!on) return;
   thumb.style.width = `${on.offsetWidth}px`;
   thumb.style.transform = `translateX(${on.offsetLeft}px)`;
-  on.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  requestAnimationFrame(() => thumb.classList.add('ready'));
+  on.scrollIntoView({ block: 'nearest', inline: 'center' });
+  requestAnimationFrame(() => { thumb.classList.add('ready'); fadeTabEdges(); });
+}
+/** When the tabs scroll sideways (phones), soften the edge that has more tabs hidden behind it. */
+function fadeTabEdges(): void {
+  const bar = $('#tabs');
+  bar.classList.toggle('fade-l', bar.scrollLeft > 4);
+  bar.classList.toggle('fade-r', bar.scrollLeft + bar.clientWidth < bar.scrollWidth - 4);
 }
 
 function render(): void {
@@ -547,7 +615,8 @@ function nowAndExpected(a: Analysis): string {
 
 function survivalChart(labels: string[], survival: number[]): string {
   const pctv = survival.map((s) => s * 100);
-  return bandChart({ labels, p10: pctv, p50: pctv, p90: pctv }, { height: 170, rules: [{ value: 90, label: '90% safe', tone: 'safety' }],
+  const floor = Math.max(0, Math.floor((Math.min(...pctv, 90) - 8) / 5) * 5);
+  return bandChart({ labels, p10: pctv, p50: pctv, p90: pctv }, { height: 170, domain: [floor, 100], ticks: Math.min(5, (100 - floor) / 5), unit: '%', rules: [{ value: 90, label: '90% safe', tone: 'safety' }],
     tip: (i) => [['Futures still clear of trouble', chance(survival[i]!)]] });
 }
 
@@ -743,6 +812,7 @@ function reasonsCard(e: Explanation | null, title: string): string {
 function lenderResult(c: CreditView, ms: MatchedSchedule | null): string {
   const p = c.pricing, k = c.capital;
   const cum = c.pdTerm.map((x) => x.cumulative * 100);
+  const pdTop = Math.max(1, Math.ceil(Math.max(...cum) * 1.25));
   const offered = p.offeredRate;
   const sim = SRC.sim(800);
   const src = {
@@ -764,7 +834,7 @@ function lenderResult(c: CreditView, ms: MatchedSchedule | null): string {
   <div class="grid two">
     <div class="card">
       <h3>Chance of having defaulted by each month (%)</h3>
-      ${bandChart({ labels: c.pdTerm.map((x) => `Month ${x.month}`), p10: cum, p50: cum, p90: cum }, { height: 220, tip: (i) => [['Defaulted by this month', chance(c.pdTerm[i]!.cumulative)]] })}
+      ${bandChart({ labels: c.pdTerm.map((x) => `Month ${x.month}`), p10: cum, p50: cum, p90: cum }, { height: 220, domain: [0, pdTop], ticks: pdTop === 1 ? 2 : Math.min(pdTop, 5), unit: '%', tip: (i) => [['Defaulted by this month', chance(c.pdTerm[i]!.cumulative)]] })}
       <p class="small">${esc(c.stageReason)}</p>
     </div>
     <div class="card">
@@ -858,8 +928,8 @@ function viewWeeks(): string {
         <tr><td>Other spending</td><td>−${num(f.breakdown.other)}</td></tr>
       </table>
       <h3 style="margin-top:14px">Larger payments already known</h3>
-      <table><tr><th>Date</th><th>What</th><th>Amount</th></tr>
-      ${big.map((p) => `<tr><td>${day(p.date)}</td><td style="text-align:left;white-space:normal">${esc(p.what)}</td><td>${num(p.amount)}</td></tr>`).join('') || '<tr><td colspan="3">None large</td></tr>'}</table>
+      <table><tr><th>Date</th><th class="l">What</th><th>Amount</th></tr>
+      ${big.map((p) => `<tr><td>${day(p.date)}</td><td class="l">${esc(p.what)}</td><td>${num(p.amount)}</td></tr>`).join('') || '<tr><td colspan="3">None large</td></tr>'}</table>
       ${f.vat.length ? `<h3 style="margin-top:14px">VAT coming due</h3><table><tr><th>Period to</th><th>Due</th><th>Likely</th><th>Range</th></tr>
       ${f.vat.map((v) => `<tr><td>${day(v.periodEnd)}</td><td>${day(v.due)}</td><td>${num(v.p50)}</td><td>${num(v.p10)}–${num(v.p90)}${v.filed ? '' : ' (period still open)'}</td></tr>`).join('')}</table>` : ''}
     </div>
@@ -886,8 +956,9 @@ function viewLoan(): string {
       <label>Months to reach that<input id="l-ramp" type="number" step="1" min="0" value="${loan.rampMonths}"></label>
       <label>Extra running costs a month<input id="l-costs" type="number" step="1000" min="0" value="${loan.extraMonthlyCosts}"></label>
     </div>
-    <p class="small" style="margin:10px 0 0">Largest loan that still leaves room: <b>${sar(a.safeLoan?.amount)}</b>${a.safeLoan && a.safeLoan.amount > 0 ? ` at ${sar(a.safeLoan.instalment)} a month (held back by ${esc(a.safeLoan.limitedBy)})` : a.safeLoan ? ` — held back by ${esc(a.safeLoan.limitedBy)}` : ''}. Never more than ${sar(a.safeLoan?.turnoverCap)} (the bank's turnover cap: ${pct(Number(a.audit.assumptions.turnoverCapShare), 0)} of a year's money in${a.settingsSource.find((x) => x.setting.startsWith('Turnover cap'))?.from === 'Nexa' ? ', from Nexa' : ', a stand-in until set in Nexa'}).${a.nexaSizingCheck ? ` ${esc(a.nexaSizingCheck.note)}` : ''}
-    <button class="btn ghost" id="l-safe" style="margin-left:8px">Try the largest safe loan</button> <button class="btn" id="l-run">Run</button></p>
+    <p class="small formnote">Largest loan that still leaves room: <b>${sar(a.safeLoan?.amount)}</b>${a.safeLoan && a.safeLoan.amount > 0 ? ` at ${sar(a.safeLoan.instalment)} a month (held back by ${esc(a.safeLoan.limitedBy)})` : a.safeLoan ? ` — held back by ${esc(a.safeLoan.limitedBy)}` : ''}. Never more than ${sar(a.safeLoan?.turnoverCap)} (the bank's turnover cap: ${pct(Number(a.audit.assumptions.turnoverCapShare), 0)} of a year's money in${a.settingsSource.find((x) => x.setting.startsWith('Turnover cap'))?.from === 'Nexa' ? ', from Nexa' : ', a stand-in until set in Nexa'}).${a.nexaSizingCheck ? ` ${esc(a.nexaSizingCheck.note)}` : ''}
+    </p>
+    <div class="actions"><button class="btn ghost" id="l-safe">Try the largest safe loan</button><button class="btn" id="l-run">Run</button></div>
   </div>
   ${shapeCard()}
   <div id="loan-out"><p class="busy">Running the loan…</p></div>`;
@@ -1080,7 +1151,7 @@ function viewLong(): string {
     </div>
     <div class="card">
       <h3>Net cash margin by month (most likely)</h3>
-      ${barChart(ms.map((m) => formatMonth(m.month)), [{ values: ms.map((m) => m.netMarginP50 * 100), color: 'var(--accent)', name: 'Net cash margin' }], 200, (v) => `${v.toFixed(1)}%`)}
+      ${barChart(ms.map((m) => formatMonth(m.month)), [{ values: ms.map((m) => m.netMarginP50 * 100), color: 'var(--accent)', name: 'Net cash margin' }], 200, (v) => `${v.toFixed(1)}%`, '%')}
     </div>
   </div>`;
 }
@@ -1338,8 +1409,10 @@ async function start(): Promise<void> {
     if (m) { showManage({ v: 'detail', id: m.getAttribute('data-manage')! }); go('manage'); }
   });
   wireTips();
+  watchCharts();
   window.addEventListener('scroll', () => $('.bar').classList.toggle('lifted', window.scrollY > 4), { passive: true });
   moveThumb();
+  $('#tabs').addEventListener('scroll', fadeTabEdges, { passive: true });
   window.addEventListener('resize', moveThumb);
   void document.fonts?.ready.then(moveThumb);
   await load(first);
