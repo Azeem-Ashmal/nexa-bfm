@@ -65,7 +65,7 @@ Node or browser APIs. The web screens run it in the browser as is.
 | `history.ts` | Sorts every line into a flow: sales, suppliers, committed costs, debt, tax, VAT, owner, own transfers, excluded. Builds daily and monthly figures. **Debt is found by the "Loan instalment" mark, not the label.** Reversed, paid-twice and came-straight-back lines are dropped. A month without a statement is marked not held, never counted as zero. |
 | `schedule.ts` | Finds regular payments (payroll, rent, GOSI, loans, bills, drawings) and their rhythm. Adds credit-report loans that the statements never show. Works out VAT due dates and amounts. |
 | `model.ts` | Learns the business: weekday pattern, Ramadan, Eid and holiday effects (its own history blended with industry figures), month pattern (only with 24 months held), trend (fading over about 18 months), wobble, supplier share, customers who pay on a rhythm. |
-| `model.ts` level check | Before forecasting, the model of four weeks ago forecasts those four weeks. When money in missed by more than 10% (or twice its own four-week wobble), today's level moves halfway towards what came in (`LEVEL_GATE`, `Model.levelCheck`). Supplier payments: the delay (0–21 days) and the window of sales they follow (7 or 28 days) are fitted per business, and the uncertainty of the supplier share is its standard error, not a fixed 6% |
+| `model.ts` level check | Before forecasting, the model of four weeks ago forecasts those four weeks. When money in missed by more than 10% (or twice its own four-week wobble), today's level moves halfway towards what came in (`LEVEL_GATE`, `Model.levelCheck`). Supplier payments: the delay (−42 to 21 days; negative when a business that sells on credit pays suppliers before its customers pay it) and the window of sales they follow (7 or 28 days) are fitted per business, and the uncertainty of the supplier share is its standard error, not a fixed 6% |
 | `chance.ts` | Isotonic calibration of breach and default chances against outcomes (`fitChanceCurve`, `calibrateChance`). Not applied by default: fit it on the bank's own breaches and defaults |
 | `simulate.ts` | The Monte Carlo engine. A daily run for 13 weeks and a monthly run for years. Seeded, so the same data always gives the same answer. Uses common random numbers, so with-loan and without-loan runs face the same futures. |
 | `forecast.ts`, `longrun.ts` | Turn the runs into P10/P50/P90 bands, chances of going below zero or past the limit, debt cover, and margins |
@@ -129,9 +129,9 @@ All figures are walk-forward and out of sample: `npm run backtest` and `npm run 
 
 | Test | Result |
 |---|---|
-| 13-week cash, median miss | 0.25 weeks of outgoings (0.47 at week 13; it was 0.37 before the December 2026 changes, the one figure that got worse). "Balance stays flat" misses by 0.71. |
-| Ranges | 79.8% of outcomes inside P10–P90 at the fitted widening 1.3: 9.6% fell below, 10.7% above. Against known truth (`npm run proof`) the same width holds 85–97% (cautious): one outcome per forecast is a noisy guide, but it is the only one real data offers |
-| 13-week money in, median error | Engine 4.6%, damped Holt (ETS) 7.6%, same weeks last year 7.5%, last 13 weeks 6.7% |
+| 13-week cash, median miss | 0.24 weeks of outgoings (0.45 at week 13; it was 0.37 before the December 2026 changes, the one figure that got worse). "Balance stays flat" misses by 0.71. |
+| Ranges | 80.2% of outcomes inside P10–P90 at the fitted widening 1.4: 8.6% fell below, 11.2% above. Against known truth (`npm run proof`) the same width holds 82–95% (cautious): one outcome per forecast is a noisy guide, but it is the only one real data offers |
+| 13-week money in, median error | Engine 4.7%, damped Holt (ETS) 7.6%, same weeks last year 7.5%, last 13 weeks 6.7% |
 | 12-month PD (49 past dates) | Brier 0.015. No business defaulted in the sample, so PDs can only be shown to be not too high. The 15 forecasts between 10% and 50% (mean 21%) saw no default, which suggests they lean cautious. |
 | Self-calibrated ranges | Worse than book-wide K at every credibility setting tried (WIS 0.270 book; 0.271–0.278 self). Kept as a diagnostic, `useSelfCalibration` off. |
 | Month in progress, median error | Benktander 3.1%, chain ladder 3.2%, BF 3.2%, forecast alone 4.0%, simple pro-rata 7.8% |

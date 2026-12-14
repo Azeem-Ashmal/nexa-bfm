@@ -65,6 +65,8 @@ export interface ModelOptions {
   levelCheck?: boolean;
   /** Months of statements from which the GLM fits Gregorian month effects (with credibility). Default GLM_MONTHS_FROM. */
   monthsFrom?: number;
+  /** Let supplier payments run ahead of money received, for businesses that sell on credit (default on). */
+  supplierLead?: boolean;
 }
 
 /**
@@ -81,6 +83,12 @@ const LEVEL_WEIGHT = 0.5;
  * against 76% when the level wanders), so 24 stays until real data says otherwise.
  */
 export const GLM_MONTHS_FROM = 24;
+/**
+ * A business that sells on credit pays its suppliers for goods it has sold but not yet been paid for, so its
+ * supplier payments follow money that comes in up to six weeks later (negative delays, in days). Measured in
+ * docs/proof-and-ceiling.md: cash error fell 4–10% in all five test worlds, 11% for the distributor.
+ */
+const SUPPLIER_LEADS = [-42, -35, -28, -21, -14, -7];
 const NEUTRAL_PRIOR: Record<EventKey, number> = { 'pre-ramadan': 1, ramadan: 1, 'eid-al-fitr': 1, 'eid-al-adha': 1, 'national-holiday': 1 };
 
 /** Recent days count more when the GLM is fitted: weight halves every this many days back. */
@@ -128,6 +136,10 @@ export interface Model {
   /** Week-to-week spread of each supplier payment around that share (log scale), drawn afresh each week. */
   variableWeeklySd: number;
   supplierDay: number;
+  /**
+   * Days between the money in a supplier payment follows and the payment (0–21). Negative (down to −42) for a
+   * business that sells on credit: it pays suppliers before its customers pay it.
+   */
   supplierLagDays: number;
   /** Days of sales each supplier payment follows (7, or 28 for a business paid in lumps), averaged to a week. */
   supplierWindowDays: number;
@@ -582,7 +594,8 @@ export function buildModel(data: CustomerData, asOf: number, opts: ModelOptions 
   const ratiosAt = (lag: number, win: number) => {
     const out: number[] = [];
     for (let d = asOf - 182; d < asOf; d++) {
-      if (d - lag - win < h.startDay || weekday(d) !== supplierDay || !covered(d)) continue;
+      // the sales a payment follows must all be known by today (a negative delay looks ahead of the payment)
+      if (d - lag - win < h.startDay || d - lag > asOf || weekday(d) !== supplierDay || !covered(d)) continue;
       const paid = h.total('variable', Math.max(h.startDay, d - 3), Math.min(asOf, d + 4));
       const sales = (h.total('inflow', d - lag - win, d - lag) * 7) / win;
       if (paid > 0 && sales > 0) out.push(Math.log(paid / sales));
@@ -591,7 +604,7 @@ export function buildModel(data: CustomerData, asOf: number, opts: ModelOptions 
   };
   let supplierLagDays = 7, supplierWindowDays = 7, weekRatios = ratiosAt(7, 7);
   for (const win of [7, 28]) {
-    for (const lag of [0, 2, 4, 7, 10, 14, 21]) {
+    for (const lag of o.supplierLead === false ? [0, 2, 4, 7, 10, 14, 21] : [...SUPPLIER_LEADS, 0, 2, 4, 7, 10, 14, 21]) {
       if (lag === 7 && win === 7) continue;
       const r = ratiosAt(lag, win);
       if (r.length >= 8 && (weekRatios.length < 8 || std(r) < std(weekRatios) - 0.01)) { supplierLagDays = lag; supplierWindowDays = win; weekRatios = r; }

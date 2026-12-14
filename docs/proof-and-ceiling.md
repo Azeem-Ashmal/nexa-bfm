@@ -10,6 +10,29 @@ December 2026. Produced by `npm run proof` (src/proof.ts) and `python3 bench/ben
 - **"100 times better" will not come from forecast accuracy.** The most any method could improve the money-in score is 40–55%, because the rest is noise that no model can foresee. The large multiples are in the probabilities, which could be about 10 times more accurate, and in data and reach (section 5).
 - **Everything here is generated data. No real Nexa data has been used.** Section 1 says what that does and does not prove.
 
+## Round 3: fixing the centre (14 December 2026)
+
+Four fixes for the off-centre forecast were built as switches and each measured on the full harness (200 true futures, 5 worlds), against the engine as it stood. Only one helped, and it is now on by default.
+
+| Fix | Result | Kept? |
+|---|---|---|
+| **Supplier payments may run ahead of money in** (delays down to −42 days, fitted per business). A business that sells on credit pays suppliers for goods its customers pay for weeks later; each simulated future now draws its money in first and pays suppliers out of what is still to come | Cash CRPS better in all 5 worlds at the same width (−4% to −10%); distributor −11%, workshop −13%, pharmacy −9%. Money in unchanged | **Yes** (`supplierLead`, on) |
+| **Month pattern from 12 months held**, shrunk harder (prior spread 0.05) | Cash CRPS −1% to −4% in 4 worlds, but money-in ranges held the truth less often (70.5% against 73.2% on `base`, 66.6% against 70.0% when the level wanders) and the default chance got worse when the level wanders. The same trade-off as the 18-month attempt | No |
+| **Credibility-weighted level check** (believe more of a miss the further it is beyond the four-week wobble) | Worse: cash CRPS +27% after a sales fall, money-in coverage 68% against 81% there | No |
+| **A persistent decline does not fade** (trend credibility ≥ 0.7, falling ≥ 5% a year, also falling plainly) | No measurable change. The workshop's default chance is too low for another reason: fading barely moves a 12-month figure (0.43 against 0.49 of a year's trend). The diagnosis in section 4 was wrong | No |
+
+The walk-forward backtest then refitted the range widening from 1.3 to 1.4 (classic 1.45 to 1.5): 80.2% of outcomes inside P10–P90, WIS 0.255 → 0.249, median cash miss 0.25 → 0.24 weeks of outgoings (0.47 → 0.45 at week 13). With that width, against known truth:
+
+| World | Cash CRPS | Cash coverage | Breach-chance error | 12-month default error |
+|---|---|---|---|---|
+| base | 0.300 → **0.283** (−6%) | 81% → 82% | 0.31 → 0.30 | 0.32 → 0.32 |
+| fatTails | 0.323 → **0.311** (−4%) | 86% → 87% | 0.25 → 0.27 | — |
+| randomWalk | 0.361 → **0.348** (−4%) | 84% → 84% | 0.28 → 0.30 | 0.24 → 0.24 |
+| recentBreak | 0.265 → **0.245** (−8%) | 90% → 90% | 0.30 → 0.30 | — |
+| payerLoss | 0.360 → **0.332** (−8%) | 96% → 95% | 0.29 → 0.29 | 0.28 → 0.28 |
+
+The chances are still not calibrated: the centre fix that works is small, and what remains is mostly per-business. They wait on real outcomes (`fitChanceCurve`).
+
 ## Changes since the first run (10 December 2026)
 
 Four changes followed this report. Each was measured with the same harness: 200 true futures per case, all five worlds.
