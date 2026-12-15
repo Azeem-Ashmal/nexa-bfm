@@ -364,3 +364,23 @@ html { scroll-behavior: smooth; scroll-padding-top: 130px; }
   .tl-stop.good { border-left-color: rgba(36, 138, 61, .35); }
   .sure-strip li span[aria-hidden] { font-size: 9.5px; }
 }
+
+/* path to ready: a ladder of safe-loan amounts, each change added to the ones above */
+.ladder { display: grid; gap: 10px; margin: 4px 0 10px; }
+.rung { display: grid; grid-template-columns: minmax(180px, 34%) 1fr 150px; gap: 12px; align-items: center; padding: 6px 8px; border-radius: 10px; cursor: pointer; }
+.rung:hover, .rung.pinned, .rung:focus-visible { background: var(--accent-soft); outline: none; }
+.rl b { display: block; font-weight: 600; font-size: 14px; }
+.rl span { display: block; font-size: 12px; color: var(--muted, #6e6e73); line-height: 1.35; margin-top: 2px; }
+.rb { position: relative; height: 14px; background: rgba(0, 0, 0, .05); border-radius: 7px; display: flex; overflow: visible; }
+.rb .seg { height: 100%; }
+.rb .seg:first-child { border-radius: 7px 0 0 7px; }
+.rb .seg.now { background: var(--band2); }
+.rb .seg.step { background: var(--good); opacity: .85; }
+.rb .seg.season { background: var(--alt); opacity: .8; }
+.rb .goal { position: absolute; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; background: var(--ink, #1d1d1f); border-radius: 1px; }
+.rv { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
+.rv span { display: block; font-size: 12px; font-weight: 500; }
+@media (max-width: 640px) {
+  .rung { grid-template-columns: 1fr auto; grid-template-areas: 'l v' 'b b'; gap: 6px 10px; }
+  .rl { grid-area: l; } .rv { grid-area: v; } .rb { grid-area: b; }
+}

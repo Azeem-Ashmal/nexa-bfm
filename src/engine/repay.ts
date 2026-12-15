@@ -7,7 +7,7 @@
 import { longRun } from './longrun.js';
 import type { Model } from './model.js';
 import { firstDayOfMonth, monthOfDay } from './dates.js';
-import { instalment, loanStartDay, type LoanScenario } from './scenario.js';
+import { instalment, loanStartDay, type Levers, type LoanScenario } from './scenario.js';
 import { simulateMonthly } from './simulate.js';
 import { round } from './stats.js';
 
@@ -31,7 +31,7 @@ export interface MatchedSchedule {
 /** How far a matched instalment may move from the level one. */
 const SWING = 0.5;
 
-export function matchedSchedule(m: Model, loan: LoanScenario, o: { paths?: number; bandK?: number } = {}): MatchedSchedule | null {
+export function matchedSchedule(m: Model, loan: LoanScenario, o: { paths?: number; bandK?: number; levers?: Levers } = {}): MatchedSchedule | null {
   if (loan.amount <= 0 || loan.tenorMonths < 3) return null;
   const paths = o.paths ?? 600;
   const level = instalment(loan);
@@ -39,7 +39,7 @@ export function matchedSchedule(m: Model, loan: LoanScenario, o: { paths?: numbe
   const T = offset + loan.tenorMonths + 1;
 
   // expected room each month: cash from trading less the debt and drawings already committed
-  const base = simulateMonthly(m, T, { paths, bandK: o.bandK, loan: null });
+  const base = simulateMonthly(m, T, { paths, bandK: o.bandK, levers: o.levers, loan: null });
   const room = new Float64Array(T);
   for (let p = 0; p < paths; p++) {
     for (let k = 0; k < T; k++) {
@@ -60,7 +60,7 @@ export function matchedSchedule(m: Model, loan: LoanScenario, o: { paths?: numbe
   const instalments = weights.map((w) => round(w * scale, 2));
 
   const run = (l: LoanScenario): ScheduleResult => {
-    const lr = longRun(m, T, { paths, bandK: o.bandK, loan: l });
+    const lr = longRun(m, T, { paths, bandK: o.bandK, levers: o.levers, loan: l });
     return {
       probTrouble: round(lr.probBeyondLimit, 3),
       lowestCashP10: round(Math.min(...lr.months.map((x) => x.lowP10))),

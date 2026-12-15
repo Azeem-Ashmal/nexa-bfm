@@ -992,6 +992,51 @@ function viewLong(): string {
 }
 
 // ---------- What to change
+/** The path to ready: the changes that make a bigger loan safe, in order, each measured on the same futures. */
+function viewPath(): string {
+  const { a } = state!;
+  const r = a.pathToReady;
+  if (!r) return '';
+  const top = Math.max(r.target.amount, r.reach, 1);
+  const w = (x: number) => `${Math.max(0, Math.min(100, (x / top) * 100)).toFixed(1)}%`;
+  const target = `${sar(r.target.amount)} (${esc(r.target.source)})`;
+  const how = 'The largest-safe-loan search run again on the same simulated futures, with this change and every one above it made';
+  const blocked = r.now.noRoomBecause === 'debt cover' ? 'cash from trading does not cover the debt already held, with the room the bank asks for'
+    : r.now.noRoomBecause === 'near-term cash' ? 'the next 13 weeks already carry too high a chance of going past the overdraft limit'
+    : 'cash goes past the overdraft limit in too many futures even without a new loan';
+  const limitName: Record<string, string> = { cash: 'cash over the term', 'debt cover': 'debt cover in the weakest year', 'near-term cash': 'cash in the next 13 weeks', 'turnover cap': "the bank's turnover cap", 'no room': 'no room' };
+  const lead = r.status === 'ready now' ? `Ready now: the business can safely carry ${sar(r.now.amount)}, the full ${esc(r.target.source)}.`
+    : r.status === 'ready with changes' ? `Ready with ${r.steps.length === 1 ? 'one change' : `${r.steps.length} changes`}: the safe loan goes from ${sar(r.now.amount)} to ${sar(r.reach)}, the full ${esc(r.target.source)}.`
+    : r.status === 'partly' ? `These changes take the safe loan from ${sar(r.now.amount)} to ${sar(r.reach)}. That is ${sar(r.shortBy)} short of ${target}.`
+    : `Not ready yet: ${blocked}. Start with the changes below; once they show in the statements, the path opens.`;
+  const row = (label: string, sub: string, before: number, after: number, tone: 'now' | 'step' | 'season', tip: string) => `
+    <div class="rung"${tip} tabindex="0">
+      <div class="rl"><b>${esc(label)}</b>${sub ? `<span>${esc(sub)}</span>` : ''}</div>
+      <div class="rb"><div class="seg now" style="width:${w(before)}"></div>${after > before ? `<div class="seg ${tone}" style="width:${w(after - before)}"></div>` : ''}<div class="goal" style="left:${w(r.target.amount)}"></div></div>
+      <div class="rv">${sar(after)}${after > before && tone !== 'now' ? `<span class="good">+${nf.format(Math.round(after - before))}</span>` : ''}</div>
+    </div>`;
+  let prev = r.now.amount;
+  const rungs = [row('Today', r.now.amount > 0 ? `held back by ${limitName[r.now.limitedBy] ?? r.now.limitedBy}` : '', 0, r.now.amount, 'now',
+    pointTip('Largest safe loan today', [['Amount', sar(r.now.amount)], ['Monthly instalment', sar(r.now.instalment)], ['Held back by', limitName[r.now.limitedBy] ?? r.now.limitedBy], ['Rule', 'chance of going past the limit 1 in 10 or less, debt cover at the bank’s floor'], ['Measured on', 'the simulated futures as things stand']]))];
+  for (const s of r.steps) {
+    rungs.push(row(s.title, s.why, prev, s.safeLoan, 'step', pointTip(s.title, [['Safe loan before', sar(prev)], ['Safe loan after', sar(s.safeLoan)], ['Adds', sar(s.adds)], ['Measured on', how]])));
+    prev = s.safeLoan;
+  }
+  const se = r.seasonal;
+  const seasonLine = !se ? '' : se.adds > 0
+    ? row('Repay more in strong months, less in weak ones', `instalments from ${sar(se.range.min)} to ${sar(se.range.max)} a month, the same value to the bank as level ones`, prev, se.safeLoan, 'season',
+      pointTip('Repayments matched to the seasons', [['Safe loan with level instalments', sar(prev)], ['With matched instalments', sar(se.safeLoan)], ['Instalments', `${sar(se.range.min)} to ${sar(se.range.max)}`], ['Measured on', 'the same futures, with every change above made']]))
+    : '';
+  const seasonNote = se && se.adds === 0 ? `<p class="small">Matching repayments to the seasons (${sar(se.range.min)} to ${sar(se.range.max)} a month, the same value to the bank) does not raise this amount${r.limitedBy === 'debt cover' ? ': the limit is debt cover over a full year, which the shape of the year’s payments does not change' : ''}.${se.probTroubleLevel !== null && se.probTroubleMatched !== null && se.probTroubleLevel - se.probTroubleMatched >= 0.01 ? ` It does lower the chance of going past the limit during the term from ${chance(se.probTroubleLevel)} to ${chance(se.probTroubleMatched)}.` : ''}</p>` : '';
+  return `<div class="card path" style="margin-bottom:14px">
+    <h3>Path to ready</h3>
+    <p class="lead" style="margin:0 0 10px">${lead}</p>
+    ${(r.status === 'ready now' || r.status === 'not yet') && !r.steps.length ? '' : `<div class="ladder">${rungs.join('')}${seasonLine}</div>
+    <p class="small">The line marks the target: ${target}. Each change is added to the ones above it, so the order is the order to do them in. A loan is counted safe when cash goes past the overdraft limit in 1 future in 10 or fewer over the term, and debt cover in the weakest year stays at the bank’s floor.</p>`}
+    ${seasonNote}
+  </div>`;
+}
+
 function viewChange(): string {
   const { a } = state!;
   const p = a.plan!;
@@ -1016,6 +1061,7 @@ function viewChange(): string {
   return `
   <h2>What to change</h2>
   <p class="lead">Each change below was tried on the forecast itself — the same futures run again with the change made — so the effect shown is measured, not guessed. Most useful first.</p>
+  ${viewPath()}
   ${p.together ? `<div class="card" style="margin-bottom:14px"><h3>All the measured changes together</h3>${eff(p.together.effect, p.baseline)}</div>` : ''}
   <div class="card">
     ${p.actions.map((x) => `<div class="action"><div class="t"><span class="pill ${x.kind === 'measured' ? 'good' : 'watch'}">${kindName[x.kind]}</span> ${esc(x.title)}</div><div class="w">${esc(x.why)}</div>${eff(x.after, x.before)}</div>`).join('') || '<p>Nothing stands out: the business is in good shape on every measure.</p>'}
