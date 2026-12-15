@@ -614,6 +614,7 @@ function viewLender(): string {
     ${kpi('Cash buffer for a 1-in-200 year', sar(buf.oneIn200), `cash to add today to stay inside the limit for 12 months in all but 1 future in 200 · 1 in 20: ${sar(buf.oneIn20)}`, buf.oneIn200 > 0 ? 'watch' : 'good', src.buffer)}
   </div>
   ${reasonsCard(a.defaultReasons, 'Why the debt already held carries the default chance it does')}
+  ${viewFindings(true)}
   <div class="card" style="margin-bottom:14px"><p style="margin:0">The loan being looked at: <b>${sar(loan.amount)}</b> over ${loan.tenorMonths} months at ${pct(loan.annualRate)} ${loan.rateType}, fee ${pct(loan.feePct, 2)}. Change it on the <b>Taking a loan</b> tab.</p></div>
   <div id="lender-out"><p class="busy">Working out the lender's view…</p></div>`;
 }
@@ -1037,6 +1038,26 @@ function viewPath(): string {
   </div>`;
 }
 
+/**
+ * What we found: findings that join the business's data points to each other, on top of the plain advice.
+ * The owner's page shows them all; the lender's page shows those that matter to the bank.
+ */
+function viewFindings(forBank: boolean): string {
+  const { a } = state!;
+  const list = (a.insights ?? []).filter((x) => !forBank || x.audience !== 'owner');
+  if (!list.length) return '';
+  const who = { owner: 'For the owner', bank: 'For the bank', both: 'Owner and bank' } as const;
+  return `<div class="card finds" style="margin-bottom:14px">
+    <h3>${forBank ? 'What the data shows that the checks do not' : 'What we found in your data'}</h3>
+    <p class="small" style="margin:0 0 8px">Each finding links two or more things that are usually looked at one at a time: who pays, when bills leave, what was declared to ZATCA, and the same forecast futures as above. Biggest first. Tap one to see how it was measured.</p>
+    ${list.map((x) => `<div class="find" tabindex="0"${pointTip(x.title, [...x.figures, ['How', x.how]])}>
+      <div class="ft"><span class="pill ${x.audience === 'owner' ? 'good' : 'watch'}">${who[x.audience]}</span> ${esc(x.title)}</div>
+      <div class="fw">${esc(x.detail)}</div>
+      <div class="fa"><b>What to do.</b> ${esc(x.action)}</div>
+    </div>`).join('')}
+  </div>`;
+}
+
 function viewChange(): string {
   const { a } = state!;
   const p = a.plan!;
@@ -1062,6 +1083,7 @@ function viewChange(): string {
   <h2>What to change</h2>
   <p class="lead">Each change below was tried on the forecast itself — the same futures run again with the change made — so the effect shown is measured, not guessed. Most useful first.</p>
   ${viewPath()}
+  ${viewFindings(false)}
   ${p.together ? `<div class="card" style="margin-bottom:14px"><h3>All the measured changes together</h3>${eff(p.together.effect, p.baseline)}</div>` : ''}
   <div class="card">
     ${p.actions.map((x) => `<div class="action"><div class="t"><span class="pill ${x.kind === 'measured' ? 'good' : 'watch'}">${kindName[x.kind]}</span> ${esc(x.title)}</div><div class="w">${esc(x.why)}</div>${eff(x.after, x.before)}</div>`).join('') || '<p>Nothing stands out: the business is in good shape on every measure.</p>'}

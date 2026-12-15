@@ -10,6 +10,7 @@ import { longRun, type LongRun } from './longrun.js';
 import { buildModel, salesPerDay, type Model } from './model.js';
 import { buildPlan, type Plan } from './plan.js';
 import { pathToReady, type PathToReady } from './ready.js';
+import { findInsights, type Insight } from './insights.js';
 import { position, type Position } from './position.js';
 import { defaultLoan, type LoanScenario } from './scenario.js';
 import { BAND_K, MODEL_VERSION } from './simulate.js';
@@ -61,6 +62,7 @@ export { budgetRecall, permutationTest, psi, type Case, type BudgetRecall, type 
 export * from './types.js';
 export { assessLoan, maxSafeLoan, type LoanAssessment, type SafeLoan } from './loan.js';
 export { pathToReady, type PathToReady, type ReadyStep } from './ready.js';
+export { findInsights, bookLinks, type Insight, type BookLink } from './insights.js';
 export { instalment, effectiveAnnualRate, defaultLoan, NO_LEVERS, type LoanScenario, type Levers, type LoanUse } from './scenario.js';
 export { buildModel, type Model } from './model.js';
 export { forecast13, type Forecast13 } from './forecast.js';
@@ -102,6 +104,8 @@ export interface Analysis {
   plan: Plan | null;
   /** What the owner could change so a bigger loan becomes safe, step by step, towards Nexa's amount or the cap. */
   pathToReady: PathToReady | null;
+  /** Findings from joining the business's data points to each other, on top of the plain advice: biggest first. */
+  insights: Insight[] | null;
   drivers: Drivers;
   bandK: number;
   /** Why there is no forecast, when there is none. */
@@ -221,7 +225,7 @@ export function analyse(input: CustomerData, asOf: ISODate, o: AnalyseOptions = 
     city: data.customer.city, asOf, position: pos, loanTemplate: template, drivers, bandK, method: m.method, audit, settingsSource,
   };
   if (pos.dataQuality.grade === 'None' || !check.usable) {
-    const partial = { ...base, forecast: null, longRun: null, safeLoan: null, plan: null, pathToReady: null, nowcast: null, stress: null, expectedVsActual: null, nexaSizingCheck: null,
+    const partial = { ...base, forecast: null, longRun: null, safeLoan: null, plan: null, pathToReady: null, insights: null, nowcast: null, stress: null, expectedVsActual: null, nexaSizingCheck: null,
       calibration: null, creditNow: null, creditAtSafeLoan: null, seasonalSchedule: null, tripwire: null, defaultReasons: null,
       noForecastReason: check.usable ? 'Fewer than 3 full months of statements are held, so there is no history to project from.'
         : check.problems.filter((p) => p.severity === 'stop').map((p) => p.message).join(' ') };
@@ -237,6 +241,7 @@ export function analyse(input: CustomerData, asOf: ISODate, o: AnalyseOptions = 
     paths: o.planPaths ?? 500, bandK, loanTemplate: template, limits,
     target: nz && nz.indicativeAmount > 0 ? { amount: nz.indicativeAmount, source: `Nexa's indicative amount (${data.nexa?.source ?? 'Nexa Statement analysis'})` } : undefined,
   });
+  const insights = o.withPlan === false ? null : findInsights(m, pos, data, { paths: o.planPaths ?? 500, bandK, loanTemplate: template, limits, safe: ready?.now });
   const nexaSizingCheck = nz && nz.indicativeAmount > 0 ? (() => {
     const assessment = assessLoan(m, { ...template, amount: nz.indicativeAmount, tenorMonths: nz.tenorMonths }, { paths: Math.min(paths, 800), bandK, debtCoverFloor: limits.debtCoverFloor });
     const agrees = assessment.verdict.level !== 'risky';
@@ -278,7 +283,7 @@ export function analyse(input: CustomerData, asOf: ISODate, o: AnalyseOptions = 
   const two = simulateDaily(m, 14, { paths: Math.min(paths, 1000), bandK, seed: `${seed}|tripwire` });
   const tripwire = { from: asOf, to: fromDay(day + 13), expected: round(quantile(two.inflowTotal, 0.5)), low: round(quantile(two.inflowTotal, 0.1)) };
   const defaultReasons = credit ? explainDefault(m, null, { paths: Math.min(paths, 800), bandK, ...creditSettings }) : null;
-  const full = { ...base, forecast: fc, longRun: lr, safeLoan: safe, plan, pathToReady: ready, noForecastReason: null, nowcast, stress, expectedVsActual: ae, nexaSizingCheck,
+  const full = { ...base, forecast: fc, longRun: lr, safeLoan: safe, plan, pathToReady: ready, insights, noForecastReason: null, nowcast, stress, expectedVsActual: ae, nexaSizingCheck,
     calibration, creditNow, creditAtSafeLoan, seasonalSchedule, tripwire, defaultReasons };
   return { ...full, brief: ownerBrief(full as Analysis) };
 }
