@@ -7,7 +7,7 @@ import { asKnownOn } from '../engine/ae.js';
 import { toDay } from '../engine/dates.js';
 import { buildModel } from '../engine/model.js';
 import { calibrateChance, fitChanceCurve } from '../engine/chance.js';
-import { simulateDaily } from '../engine/simulate.js';
+import { simulateDaily, simulateMonthly } from '../engine/simulate.js';
 
 test('oracle futures: same history before the fork, different futures after it, sample data unchanged', () => {
   const spec = SPECS.find((s) => s.id === 'distributor')!;
@@ -59,4 +59,18 @@ test('credit-sales timing: the distributor pays suppliers ahead of its customers
   const sum = (xs: Float64Array) => xs.reduce((s, x) => s + x, 0);
   const share = sum(sim.meanVariable) / sum(sim.meanInflow);
   assert.ok(Math.abs(share - m.variableRatio) < 0.15, `suppliers still take about the fitted share of money in (${share.toFixed(2)} vs ${m.variableRatio.toFixed(2)})`);
+});
+
+test('a business paid only by regular customers gets finite long-run futures at every date', () => {
+  // its smooth sales are nothing but rounding dust once the regular customers are taken out; that dust once
+  // made the month wobble NaN, every monthly future NaN, and so the chance of trouble read 0
+  const spec = SPECS.find((s) => s.id === 'distributor')!;
+  for (const iso of ['2025-12-01', '2026-03-01', '2026-06-01', '2026-12-01']) {
+    const cut = toDay(iso);
+    const m = buildModel(asKnownOn(build(spec, { fork: { from: cut, seed: '0' }, end: '2028-06-30', asOf: '2028-06-30' }), cut), cut, { method: 'glm' });
+    assert.ok(Number.isFinite(m.sigmaMonth) && Number.isFinite(m.sigmaWeek), `${iso}: wobble must be finite`);
+    assert.ok(m.baseDaily >= 0, `${iso}: level must not be negative`);
+    const s = simulateMonthly(m, 24, { paths: 100, bandK: 1 });
+    assert.ok(s.cash.every(Number.isFinite) && s.low.every(Number.isFinite), `${iso}: every monthly future must be finite`);
+  }
 });
