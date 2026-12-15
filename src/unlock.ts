@@ -27,6 +27,7 @@ import { longRun } from './engine/longrun.js';
 import { termMonths, TURNOVER_CAP_SHARE } from './engine/loan.js';
 import { salesPerDay } from './engine/model.js';
 import { defaultLoan, instalment, NO_LEVERS, type LoanScenario, type Levers } from './engine/scenario.js';
+import { pathToReady } from './engine/ready.js';
 import { build, SPECS, type Variant } from './data/generate.js';
 import type { CustomerData } from './engine/types.js';
 
@@ -63,20 +64,34 @@ function from(d: CustomerData, day: number): CustomerData {
 }
 
 /** One true future, day by day from the cut-off: balance less money that is not trading, and owner drawings. */
-interface TruePath { bal: Float64Array; ownerCum: Float64Array }
+interface TruePath { bal: Float64Array; ownerCum: Float64Array; variableCum: Float64Array; otherCum: Float64Array }
 function truePath(full: CustomerData, cutoff: number, end: number): TruePath {
   const t = new History(from(full, cutoff - 1), end);
   const n = end - cutoff;
-  const bal = new Float64Array(n), ownerCum = new Float64Array(n);
-  let nonOp = 0, own = 0;
+  const bal = new Float64Array(n), ownerCum = new Float64Array(n), variableCum = new Float64Array(n), otherCum = new Float64Array(n);
+  let nonOp = 0, own = 0, vr = 0, ot = 0;
   for (let i = 0; i < n; i++) {
     const d = cutoff + i;
     nonOp += t.total('nonOperatingIn', d, d + 1);
     own += t.total('owner', d, d + 1);
+    vr += t.total('variable', d, d + 1);
+    ot += t.total('other', d, d + 1);
     bal[i] = t.balanceOn(d) - nonOp;
-    ownerCum[i] = own;
+    ownerCum[i] = own; variableCum[i] = vr; otherCum[i] = ot;
   }
-  return { bal, ownerCum };
+  return { bal, ownerCum, variableCum, otherCum };
+}
+
+/** True chance of going past the limit during the term, with a loan and the owner's changes made in each true future. */
+function trueChance(truths: TruePath[], lc: Float64Array, n: number, shift: number, limit: number, lv: Levers): number {
+  let bad = 0;
+  for (const t of truths) {
+    for (let i = 0; i < n; i++) {
+      const b = t.bal[i]! - shift + lc[i]! + lv.drawingsCutPct * t.ownerCum[i]! + lv.supplierCostCutPct * t.variableCum[i]! + lv.otherCostCutPct * t.otherCum[i]!;
+      if (b < limit) { bad++; break; }
+    }
+  }
+  return bad / truths.length;
 }
 
 /** Cumulative loan cash by day offset: money in at the start, each instalment out. Same timing as simulate.ts. */
@@ -93,7 +108,7 @@ function loanCum(l: LoanScenario, cutoff: number, n: number): Float64Array {
   }
   const delta = new Float64Array(n);
   if (start - cutoff >= 0 && start - cutoff < n) delta[start - cutoff]! += l.amount * (1 - l.feePct);
-  for (const d of days) if (d - cutoff >= 0 && d - cutoff < n) delta[d - cutoff]! -= pay;
+  days.forEach((d, k) => { if (d - cutoff >= 0 && d - cutoff < n) delta[d - cutoff]! -= l.instalments?.[k] ?? pay; });
   let s = 0;
   for (let i = 0; i < n; i++) { s += delta[i]!; out[i] = s; }
   return out;
@@ -133,20 +148,70 @@ function runCase(spec: (typeof SPECS)[number], variant: Variant, cutoffIso: stri
         const amount = Math.round((top * s) / STEPS);
         const loan: LoanScenario = { ...defaultLoan(m), amount, tenorMonths: shape.tenor, startDate: addDays(fromDay(cutoff), 14) };
         const eng = longRun(mc, term, { paths: PATHS, bandK, levers: shape.levers, loan }).probBeyondLimit;
-        const lc = loanCum(loan, cutoff, n);
-        let bad = 0;
-        for (const t of truths) {
-          for (let i = 0; i < n; i++) {
-            const b = t.bal[i]! - shift + lc[i]! + shape.levers.drawingsCutPct * t.ownerCum[i]!;
-            if (b < limit) { bad++; break; }
-          }
-        }
-        rows.push({ amount, engine: eng, truth: bad / truths.length });
+        rows.push({ amount, engine: eng, truth: trueChance(truths, loanCum(loan, cutoff, n), n, shift, limit, shape.levers) });
       }
       out.push({ variant, id: spec.id, cutoff: cutoffIso, cap, cashCut, shape: shape.id, rows });
     }
   }
   return out;
+}
+
+/**
+ * The path to ready, against the truth: the engine's path (ready.ts) is followed in every true future, with its
+ * changes and its seasonal schedule, at the amount it says becomes safe. Rent paid monthly and a moved instalment
+ * day cannot be replayed on a true future, so a path using them is counted but not checked.
+ */
+interface PathOut {
+  variant: Variant; id: string; cutoff: string; cashCut: number; status: string; target: number;
+  now: number; reach: number; steps: string[]; seasonal: boolean; checked: boolean;
+  /** True chance of going past the limit at the amount allowed now (no changes), and at the end of the path. */
+  truthNow: number | null; truthReach: number | null;
+}
+
+function runPath(spec: (typeof SPECS)[number], variant: Variant, cutoffIso: string): PathOut[] {
+  const cutoff = toDay(cutoffIso);
+  const END = fromDay(lastDayOfMonth(addMonths(monthOfDay(cutoff), termMonths({ tenorMonths: 24 } as LoanScenario))));
+  const fork = (seed: string) => build(spec, { fork: { from: cutoff, seed }, variant, end: END, asOf: END });
+  const first = fork('0');
+  const data = asKnownOn(first, cutoff);
+  const m = buildModel(data, cutoff, { method: 'glm', ...MODEL_OPTS });
+  const pos = position(data, m);
+  if (pos.dataQuality.grade === 'None') return [];
+  const bandK = BANDK ?? BAND_K.glm * pos.dataQuality.bandWidening;
+  const truths: TruePath[] = [];
+  for (let k = 0; k < DRAWS; k++) truths.push(truePath(k === 0 ? first : fork(String(k)), cutoff, toDay(END) + 1));
+  const limit = -m.overdraftLimit;
+  const template: LoanScenario = { ...defaultLoan(m), startDate: addDays(fromDay(cutoff), 14) };
+  const n = toDay(END) + 1 - cutoff;
+  const out: PathOut[] = [];
+  for (const cashCut of CASH_CUTS) {
+    const shift = cashCut * Math.max(0, m.cash0);
+    const mc = { ...m, cash0: m.cash0 - shift };
+    const p = pathToReady(mc, pos, { paths: PATHS, bandK, loanTemplate: template });
+    const checked = !p.levers.rentMonthly && !p.levers.instalmentDay;
+    const at = (amount: number, lv: Levers, instalments?: number[]) => amount > 0
+      ? trueChance(truths, loanCum({ ...template, amount, instalments }, cutoff, n), n, shift, limit, lv) : null;
+    out.push({
+      variant, id: spec.id, cutoff: cutoffIso, cashCut, status: p.status, target: p.target.amount,
+      now: p.now.amount, reach: p.reach, steps: p.steps.map((x) => x.id), seasonal: p.seasonal !== null, checked,
+      truthNow: at(p.now.amount, NO_LEVERS),
+      truthReach: checked && p.reach > p.now.amount ? at(p.reach, p.levers, p.seasonal?.instalments) : null,
+    });
+  }
+  return out;
+}
+
+export function summarisePaths(ps: PathOut[]) {
+  const lifted = ps.filter((p) => p.reach > p.now && p.checked && p.truthReach !== null);
+  const safe = lifted.filter((p) => p.truthReach! <= LIMIT_CHANCE);
+  const approvedNow = ps.filter((p) => p.truthNow !== null);
+  return {
+    cases: ps.length, withPath: ps.filter((p) => p.reach > p.now).length, unchecked: ps.filter((p) => p.reach > p.now && !p.checked).length,
+    sarLifted: lifted.reduce((s, p) => s + p.reach - p.now, 0), sarLiftedTrulySafe: safe.reduce((s, p) => s + p.reach - p.now, 0),
+    liftedCases: lifted.length, liftedTrulySafe: safe.length,
+    withSeasonal: lifted.filter((p) => p.seasonal).length, seasonalTrulySafe: safe.filter((p) => p.seasonal).length,
+    approvedNowTrulySafe: `${approvedNow.filter((p) => p.truthNow! <= LIMIT_CHANCE).length} of ${approvedNow.length}`,
+  };
 }
 
 /** Largest amount on the grid whose chance stays within the bank's limit (and every smaller amount too). */
@@ -180,7 +245,24 @@ export function summarise(cases: CaseOut[]) {
   return out;
 }
 
+function mainPath(): void {
+  const t0 = Date.now();
+  const ps: PathOut[] = [];
+  for (const variant of VARIANTS) {
+    for (const spec of SPECS) {
+      if (variant === 'payerLoss' && !(spec.payers?.length)) continue;
+      for (const c of CUTS) if (!SCRIPTED_UNTIL[spec.id] || c >= SCRIPTED_UNTIL[spec.id]!) ps.push(...runPath(spec, variant, c));
+      process.stdout.write(`${variant} ${spec.id} (${Math.round((Date.now() - t0) / 1000)} s)\n`);
+    }
+  }
+  const summary = summarisePaths(ps);
+  mkdirSync(OUT.replace(/\/[^/]+$/, ''), { recursive: true });
+  writeFileSync(OUT, JSON.stringify({ draws: DRAWS, paths: PATHS, summary, cases: ps }));
+  console.log(JSON.stringify(summary, null, 1));
+}
+
 function main(): void {
+  if (process.env.UNLOCK_MODE === 'path') return mainPath();
   const t0 = Date.now();
   const cases: CaseOut[] = [];
   for (const variant of VARIANTS) {

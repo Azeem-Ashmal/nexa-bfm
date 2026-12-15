@@ -10,6 +10,26 @@ December 2026. Produced by `npm run proof` (src/proof.ts) and `python3 bench/ben
 - **"100 times better" will not come from forecast accuracy.** The most any method could improve the money-in score is 40–55%, because the rest is noise that no model can foresee. The large multiples are in the probabilities, which could be about 10 times more accurate, and in data and reach (section 5).
 - **Everything here is generated data. No real Nexa data has been used.** Section 1 says what that does and does not prove.
 
+## Round 5: the path to ready (15 December 2026)
+
+The "What to change" tab now opens with a **path to ready** (src/engine/ready.ts). It aims at Nexa's indicative amount when Nexa has sized the business, otherwise the bank's turnover cap. From the measured changes the plan already offers, it picks, step by step, the one that raises the largest safe loan the most given the steps before it, and stops when the target is reached, nothing adds more than SAR 10,000, or four steps are taken. A last step matches repayments to the business's weak and strong months (same value to the bank) and runs the safe-loan search again with that shape. `maxSafeLoan` now scales a shaped schedule with the amount, and says what fails when there is no room at all.
+
+Against the truth (`UNLOCK_MODE=path npm run unlock`: the engine's path is followed in each of 150 true futures, with its changes and schedule, at the amount it says becomes safe; same 249 cases as round 4):
+
+| World | Cases | Ready now | Ready with changes | Partly | Not yet | Path raises the safe loan | Truly safe at the new amount |
+|---|---|---|---|---|---|---|---|
+| base | 57 | 7 | 12 | 18 | 20 | 30 cases, SAR 7.1m | 30 of 30 |
+| fatTails | 57 | 7 | 16 | 13 | 21 | 29 cases, SAR 6.7m | 29 of 29 |
+| randomWalk | 57 | 19 | 7 | 4 | 27 | 11 cases, SAR 3.5m | 9 of 11 |
+| recentBreak | 57 | 3 | 0 | 5 | 49 | 5 cases, SAR 1.2m | 5 of 5 |
+| payerLoss | 21 | 0 | 2 | 5 | 14 | 7 cases, SAR 2.8m | 7 of 7 |
+| **All** | **249** | **36** | **37** | **45** | **131** | **82 cases, SAR 21.3m** | **80 of 82 (SAR 21.1m)** |
+
+- The two cases that are not truly safe (bakery, wandering level) were already unsafe at today's amount (true chance 14% and 24%); the path lowered the chance while raising the amount (to 11% and 18%). For comparison, today's amount is truly safe in 88 of 100 cases.
+- The step chosen is almost always buying 5% cheaper from suppliers (81 of 82). The binding limit is usually debt cover in the weakest year, which only margin moves; owner drawings sit below that line, and matched repayments keep the year's total the same, so neither raises the amount there. Matched repayments are still shown, with their effect on the chance of trouble.
+- The truth check assumes the owner makes the change in full (5% off every supplier payment, 30% off drawings). It tests that the path is safe if followed, not that the owner can follow it; the advice follow-up (followup.ts) is what checks that, once statements come in.
+- "Not yet" is common in the stressed worlds because the opening balance is cut by 90% in a third of the cases: the business is already past its limit in too many futures before any loan.
+
 ## Round 4: judged by lending, not by forecast scores (15 December 2026)
 
 BFM exists to unlock lending that banks hold back because a business does not pass the checks yet. So this round scores the engine on that decision. `npm run unlock` (src/unlock.ts) forks each business at three dates (only the last for the distributor, whose sample has a hand-written loan and owner injection before the others), draws 150 true futures over the term, adds a 24-month working-capital loan to each future day by day, and finds the largest loan whose true chance of going past the overdraft limit during the term stays within 1 in 10. The engine's safe loan uses the same rule on its own futures. The opening balance is also cut by half and by 90% so that cash-rich businesses face the question too. All amounts are capped at the bank's turnover cap (a fifth of a year's sales). 249 cases per loan shape.
@@ -240,6 +260,7 @@ Sources: [Kognitos, AI cash flow forecasting tools 2026](https://www.kognitos.co
 npm run all                       # as before
 npm run proof                     # about 4 minutes: out/proof/proof.json and moneyin.json
 npm run unlock                    # about 15 minutes (one core): out/unlock/unlock.json, safe loan against the truth
+UNLOCK_MODE=path npm run unlock   # about 5 minutes: the path to ready, followed in every true future
 pip install statsforecast lightgbm numpy pandas
 npm run bench                     # about 6 minutes: out/proof/benchmark.json and the tables above
 ```
