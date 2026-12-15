@@ -1,0 +1,44 @@
+/* Finishing touches for every version of the app: the Businesses control standing apart, screen-to-screen transitions,
+   drawers that open smoothly and rows that answer the pointer. Kept in its own file, loaded after app.css, so it adds to
+   the base styles without changing them. Nothing here moves or rewrites a figure. */
+
+/* ---------- the analyses stay together; managing the businesses is another job, so it stands apart on the right */
+.tabwrap { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.tabwrap > .tabs:not(.side) { flex: 0 1 auto; min-width: 0; }
+.tabs.side { flex: none; background: transparent; box-shadow: inset 0 0 0 1px var(--line); overflow: visible; }
+.tabs.side button { display: inline-flex; align-items: center; gap: 7px; }
+.tabs.side button svg { opacity: .75; transition: opacity .2s, transform .35s var(--spring); }
+.tabs.side button:hover svg, .tabs.side button.on svg { opacity: 1; }
+.tabs.side button:hover svg { transform: translateY(-1px); }
+@media (max-width: 560px) { .tabs.side button .lbl { display: none; } .tabs.side button { padding: 6px 11px; } }
+
+/* ---------- moving between screens: the old one blurs away, the new one arrives (see leaveThen) */
+#main { transition: opacity .19s ease, filter .19s ease, transform .19s ease; }
+#main.leaving { opacity: 0; filter: blur(12px); transform: translateY(-8px) scale(.994); pointer-events: none; }
+
+/* ---------- every <details> opens like a drawer, not a jump */
+:root { interpolate-size: allow-keywords; }
+details::details-content { block-size: 0; overflow: clip; opacity: 0; transition: block-size .5s cubic-bezier(.2, .7, .2, 1), opacity .4s ease, content-visibility .5s allow-discrete; }
+details[open]::details-content { block-size: auto; opacity: 1; }
+main details > summary { cursor: pointer; color: var(--accent); font-weight: 500; list-style: none; border-radius: 6px; }
+main details > summary::-webkit-details-marker { display: none; }
+main details > summary::before { content: '›'; display: inline-block; margin-right: 8px; transition: transform .3s var(--spring); }
+main details[open] > summary::before { transform: rotate(90deg); }
+main details > summary:focus-visible { outline: 3px solid rgba(0, 122, 255, .35); outline-offset: 3px; }
+
+/* ---------- the path to ready and the risk split: bars fill from the left, rows answer the pointer */
+@keyframes fill-from-left { from { width: 0; } }
+.rb .seg { animation: fill-from-left .9s cubic-bezier(.2, .7, .2, 1) .3s backwards; }
+.rb .seg.step, .rb .seg.season { animation-delay: .55s; }
+.rung, .find { transition: background .2s ease; }
+.rung:hover .seg { filter: brightness(1.06) saturate(1.08); }
+
+/* ---------- touch and press feedback */
+.btn, main button, .tabs button { -webkit-tap-highlight-color: transparent; }
+.btn:active, main button:active { transform: scale(.97); }
+.btn, main button { transition: transform .2s var(--spring), background .2s ease, box-shadow .2s ease, color .2s ease, opacity .2s ease; }
+
+@media (prefers-reduced-motion: reduce) { #main.leaving { filter: none; transform: none; } .rb .seg { animation: none; } }
+
+/* ---------- two cards side by side share one height, so every row has a clean top and bottom edge */
+.two, .half { align-items: stretch; }

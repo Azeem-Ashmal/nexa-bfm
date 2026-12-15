@@ -452,12 +452,10 @@ function enter(el: HTMLElement): void {
 function go(to: string): void {
   tab = to;
   if (to !== 'manage' && (!state || stale)) { void load(($('#business') as HTMLSelectElement).value); window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
-  if (NEW_UI) { leaveThen(render); return; }
-  render();
-  window.scrollTo({ top: 0, behavior: 'smooth' });
+  leaveThen(render);
 }
 
-/** Draft design: the chosen tab answers at once, the old screen blurs away, and only then does the new one arrive. */
+/** The chosen tab answers at once, the old screen blurs away, and only then does the new one arrive. */
 let leaving = 0;
 function leaveThen(show: () => void): void {
   const main = $('#main');
@@ -1521,18 +1519,6 @@ async function start(): Promise<void> {
     void load(sel.value);
   });
   ($('#asofDate') as HTMLInputElement).addEventListener('change', (e) => { const v = (e.target as HTMLInputElement).value; if (v) void load(sel.value, v); });
-  if (NEW_UI) {
-    // the analyses stay together; managing the businesses is a different job, so it stands apart on the right
-    const mb = $('#tabs button.manage');
-    const side = document.createElement('nav');
-    side.className = 'tabs side';
-    side.id = 'tabs-side';
-    side.setAttribute('aria-label', 'Manage');
-    side.innerHTML = '<span class="thumb" aria-hidden="true"></span>';
-    mb.innerHTML = '<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17V8l7-4 7 4v9M7 17v-5h6v5"/></svg><span class="lbl">Businesses</span>';
-    side.append(mb);
-    $('#tabs').after(side);
-  }
   document.querySelectorAll<HTMLButtonElement>('.tabwrap button').forEach((b) => b.addEventListener('click', () => go(b.dataset.tab!)));
   document.addEventListener('click', (e) => {
     const m = (e.target as Element).closest?.('[data-manage]');

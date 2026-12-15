@@ -247,14 +247,6 @@
 [data-ui=new] button:active, [data-ui=new] .btn:active, .link:active { transform: scale(.97); }
 @media (prefers-reduced-motion: reduce) { .pulse { display: none; } .cascade { opacity: 1; transform: none; } .chart .ln, .spark .l { stroke-dasharray: none; stroke-dashoffset: 0; } }
 
-/* the Businesses tab stands apart from the analyses (draft design) */
-[data-ui=new] .tabwrap { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
-[data-ui=new] .tabs:not(.side) { flex: 0 1 auto; min-width: 0; }
-.tabs.side { flex: none; background: transparent; box-shadow: inset 0 0 0 1px var(--line); }
-.tabs.side button { display: inline-flex; align-items: center; gap: 7px; }
-.tabs.side button svg { opacity: .75; }
-@media (max-width: 560px) { .tabs.side button .lbl { display: none; } .tabs.side button { padding: 6px 11px; } }
-
 /* calm strips become tall columns that fill the card; the stand's lower rows */
 .calm { justify-content: flex-start; gap: 16px; }
 .calm .cells { flex: 1 1 auto; min-height: 64px; max-height: 380px; align-items: stretch; }
@@ -274,8 +266,6 @@
 @media (max-width: 700px) { .duo { grid-template-columns: minmax(0, 1fr); } }
 
 /* ===== transitions between screens (draft design) ===== */
-[data-ui=new] #main { transition: opacity .19s ease, filter .19s ease, transform .19s ease; }
-[data-ui=new] #main.leaving { opacity: 0; filter: blur(12px); transform: translateY(-8px) scale(.994); pointer-events: none; }
 /* the heavy results arrive from a placeholder with the same drifting sheen as the loading curtain */
 [data-ui=new] .busy { position: relative; overflow: hidden; display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-height: 220px; padding: 0; border-radius: var(--r);
   background: #fff; box-shadow: var(--shadow); color: var(--muted); font-size: 14px; font-weight: 500; }
@@ -284,7 +274,6 @@
 :root { interpolate-size: allow-keywords; }
 .g-words::details-content { block-size: 0; overflow: clip; opacity: 0; transition: block-size .5s cubic-bezier(.2, .7, .2, 1), opacity .4s ease, content-visibility .5s allow-discrete; }
 .g-words[open]::details-content { block-size: auto; opacity: 1; }
-@media (prefers-reduced-motion: reduce) { [data-ui=new] #main.leaving { filter: none; transform: none; } }
 
 /* fixes from review */
 .rowhead .tally { margin-left: auto; white-space: nowrap; }
@@ -324,10 +313,3 @@
 .find-more > div { overflow: hidden; min-height: 0; }
 .find.open .find-more { grid-template-rows: 1fr; opacity: 1; }
 .find-more .fw { margin-top: 10px; } .find-more .fa { margin-bottom: 2px; }
-/* every details element opens like a drawer, not a jump */
-[data-ui=new] details::details-content { block-size: 0; overflow: clip; opacity: 0; transition: block-size .5s cubic-bezier(.2, .7, .2, 1), opacity .4s ease, content-visibility .5s allow-discrete; }
-[data-ui=new] details[open]::details-content { block-size: auto; opacity: 1; }
-[data-ui=new] details > summary { cursor: pointer; color: var(--accent); font-weight: 500; list-style: none; }
-[data-ui=new] details > summary::-webkit-details-marker { display: none; }
-[data-ui=new] details > summary::before { content: '›'; display: inline-block; margin-right: 8px; transition: transform .3s var(--spring); }
-[data-ui=new] details[open] > summary::before { transform: rotate(90deg); }
