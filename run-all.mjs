@@ -1,5 +1,5 @@
 // Runs the full pipeline, with the independent steps in parallel.
-//   build, generate  ->  [test, backtest, shocktest, portfolio, nexacal, analyse] in parallel  ->  report  ->  audit
+//   build, generate  ->  [test, backtest, shocktest, portfolio, nexacal, analyse, precompute] in parallel  ->  [report, book]  ->  audit
 // report needs backtest, shocktest, portfolio and nexacal output; audit needs everything.
 // Output of each parallel step is held and printed whole when it ends, so logs do not interleave.
 import { spawn } from 'node:child_process';
@@ -33,6 +33,6 @@ const t0 = Date.now();
 await stage(['build']);
 await stage(['generate']);
 await stage(['test', 'backtest', 'shocktest', 'portfolio', 'nexacal', 'analyse', 'precompute']);
-await stage(['report']);
+await stage(['report', 'book']);
 await stage(['audit']);
 console.log(`all steps passed in ${((Date.now() - t0) / 1000).toFixed(1)}s`);

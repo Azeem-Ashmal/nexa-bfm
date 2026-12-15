@@ -15,6 +15,7 @@
     "nexacal": "node dist/nexacal.js",
     "audit": "node dist/audit.js",
     "precompute": "node dist/precompute.js",
+    "book": "node dist/book.js",
     "test": "node --test \"dist/tests/*.test.js\"",
     "serve": "node server.mjs",
     "site": "node build-site.mjs",
@@ -23,6 +24,7 @@
     "all:sequential": "npm run build && npm run generate && npm test && npm run backtest && npm run shocktest && npm run portfolio && npm run nexacal && npm run analyse && npm run report && npm run audit",
     "proof": "node dist/proof.js",
     "unlock": "node dist/unlock.js",
+    "quant": "node dist/quant.js",
     "findings": "node dist/findings.js",
     "bench": "python3 bench/benchmark.py"
   },

@@ -614,13 +614,71 @@ function viewLender(): string {
     ${kpi('Cash buffer for a 1-in-200 year', sar(buf.oneIn200), `cash to add today to stay inside the limit for 12 months in all but 1 future in 200 · 1 in 20: ${sar(buf.oneIn20)}`, buf.oneIn200 > 0 ? 'watch' : 'good', src.buffer)}
   </div>
   ${reasonsCard(a.defaultReasons, 'Why the debt already held carries the default chance it does')}
+  ${macroCard()}
   ${viewFindings(true)}
+  <div id="book-out"></div>
   <div class="card" style="margin-bottom:14px"><p style="margin:0">The loan being looked at: <b>${sar(loan.amount)}</b> over ${loan.tenorMonths} months at ${pct(loan.annualRate)} ${loan.rateType}, fee ${pct(loan.feePct, 2)}. Change it on the <b>Taking a loan</b> tab.</p></div>
   <div id="lender-out"><p class="busy">Working out the lender's view…</p></div>`;
 }
 
+/** The default chance under Saudi macro scenarios (Vasicek link, Basel's own correlation), for IFRS 9. */
+function macroCard(): string {
+  const mo = state!.a.quant?.macro;
+  if (!mo || mo.pd < 0.005) return '';
+  return `<div class="card" style="margin-bottom:14px">
+    <h3>The economy and this business's default chance (IFRS 9)</h3>
+    <p style="margin:0 0 8px">Default chances bend sharply in a downturn, so weighting the scenarios gives <b>${chance(mo.weighted)}</b> against <b>${chance(mo.scenarios.find((x) => x.id === 'base')?.pd ?? mo.pd)}</b> in the central case alone: ${pct(mo.uplift, 0)} more provision from the weighting itself.</p>
+    <table><tr><th style="text-align:left">Scenario</th><th>Weight</th><th>State of the economy</th><th>Default, 12 months</th></tr>
+      ${mo.scenarios.map((x) => `<tr><td style="text-align:left;white-space:normal">${esc(x.name)}</td><td>${pct(x.weight, 0)}</td><td>${x.z >= 0 ? '+' : ''}${x.z.toFixed(2)}</td><td>${chance(x.pd)}</td></tr>`).join('')}
+      <tr><td style="text-align:left"><b>Weighted</b></td><td></td><td></td><td><b>${chance(mo.weighted)}</b></td></tr></table>
+    <p class="small">The one-factor model behind Basel IRB, with this loan's own asset correlation (${mo.rho.toFixed(3)}): averaged over every state of the economy it gives back the business's own default chance, and each scenario moves it as the economy would. ${mo.source === 'stand-in' ? 'The scenarios’ economy states are stand-ins until the link is fitted on the bank’s own yearly default rates against oil, non-oil PMI and spending (BFM fits it in one step once that history is read).' : 'The economy states come from the link fitted on the bank’s own default history.'}</p>
+  </div>`;
+}
+
+interface BookFile {
+  jointBadYears: { expectedLoss: number; loans: number; leftOut: string[]; capitalRatio: number | null; jointPairs: { gaussian: number; t4: number; ratio: number | null; borrowers: number } };
+  payerShocks: { payer: string; extraExpectedLoss: number; knockOn: number; exposedShare: number; hit: { id: string; name: string; channel: string; dependence: number; monthsOfBuffer: number | null; pd: number; pdStressed: number; extraExpectedLoss: number }[] }[];
+  validation: null | {
+    coverage: { weeks: number; inside: number; kupiecAllWeeks: { pValue: number }; purged: { n: number; inside: number; pValue: number } };
+    clustering: { n: number; independencePValue: number; conditionalCoveragePValue: number };
+    whereOutcomesLand: { belowP10: number; p10toP50: number; p50toP90: number; aboveP90: number; pValue: number };
+    dieboldMariano: { glmVsClassic: { n: number; dm: number; pValue: number }; glmVsFlatBalance: { n: number; dm: number; pValue: number; meanMissDiffWeeks: number } };
+  };
+}
+let bookFile: Promise<BookFile | null> | null = null;
+
+/** The bank's whole book: a payer stopping, joint bad years, and how the forecasts are tested. Sample book only. */
+function bookHtml(b: BookFile): string {
+  // a borrower already near-certain to default is a provision, not a contagion risk
+  const shocks = b.payerShocks.map((x) => ({ ...x, hit: x.hit.filter((h) => h.pd < 0.5) })).filter((x) => x.hit.length && x.extraExpectedLoss >= 100).slice(0, 4);
+  const v = b.validation;
+  const pv = (p: number) => (p < 0.001 ? 'under 0.001' : p.toFixed(3));
+  const pass = (p: number) => `<span class="${p >= 0.05 ? 'good' : 'concern'}">${p >= 0.05 ? 'passes' : 'fails'}</span>`;
+  const jp = b.jointBadYears.jointPairs;
+  return `${shocks.length ? `<div class="card" style="margin-bottom:14px">
+    <h3>Across the bank's book: if a customer's own customer stops paying</h3>
+    <p class="small" style="margin:0 0 8px">Only the bank sees every borrower's payers. Each named payer is stopped in turn; each borrower it pays is run again on its own futures with that money gone, and any borrower that is another's customer passes the loss on (a second round, DebtRank). Sample book of ${esc(String(b.payerShocks.length ? new Set(b.payerShocks.flatMap((x) => x.hit.map((h) => h.id))).size : 0))} borrowers with named payers.</p>
+    <table><tr><th style="text-align:left">If this payer stops</th><th style="text-align:left">Who is hit</th><th>Share of money in</th><th>Months of cash</th><th>Default, 12 months</th><th>Extra expected loss</th></tr>
+      ${shocks.flatMap((x) => x.hit.map((h, i) => `<tr><td style="text-align:left;white-space:normal">${i === 0 ? `<b>${esc(x.payer)}</b>` : ''}</td><td style="text-align:left;white-space:normal">${esc(h.name)}${h.channel === 'knock-on' ? ' (knock-on)' : ''}</td><td>${pct(h.dependence, 0)}</td><td>${h.monthsOfBuffer === null ? '–' : h.monthsOfBuffer.toFixed(1)}</td><td>${chance(h.pd)} → <b>${chance(h.pdStressed)}</b></td><td>${sar(h.extraExpectedLoss)}</td></tr>`)).join('')}</table>
+    <p class="small">Joint bad years: Saudi SMEs share the oil and spending cycle, which the Gaussian copula behind Basel understates. With the same correlations, a Student-t copula ${jp.ratio ? `makes two borrowers defaulting in the same year ${jp.ratio}× as likely` : 'adds nothing measurable in this sample book, where one borrower carries almost all the default chance'}${b.jointBadYears.leftOut.length ? ` (${esc(b.jointBadYears.leftOut.join(', '))} left out: already near-certain to default, a provision rather than a tail risk)` : ''}. On a 60-loan test book it needed 2.1× the capital.</p>
+  </div>` : ''}
+  ${v ? `<div class="card" style="margin-bottom:14px">
+    <h3>How BFM's forecasts are tested (the checks a bank validator runs)</h3>
+    <table><tr><th style="text-align:left">Test</th><th>Result</th><th>p-value</th><th></th></tr>
+      <tr><td style="text-align:left;white-space:normal">Kupiec: do 8 in 10 outcomes land inside the range? (${v.coverage.weeks} past weeks)</td><td>${pct(v.coverage.inside, 1)}</td><td>${pv(v.coverage.kupiecAllWeeks.pValue)}</td><td>${pass(v.coverage.kupiecAllWeeks.pValue)}</td></tr>
+      <tr><td style="text-align:left;white-space:normal">The same on forecasts that share no outcome days (${v.coverage.purged.n})</td><td>${pct(v.coverage.purged.inside, 1)}</td><td>${pv(v.coverage.purged.pValue)}</td><td>${pass(v.coverage.purged.pValue)}</td></tr>
+      <tr><td style="text-align:left;white-space:normal">Christoffersen: do misses bunch together? (${v.clustering.n})</td><td>independent</td><td>${pv(v.clustering.independencePValue)}</td><td>${pass(v.clustering.independencePValue)}</td></tr>
+      <tr><td style="text-align:left;white-space:normal">Where outcomes land: 10% / 40% / 40% / 10% expected</td><td>${[v.whereOutcomesLand.belowP10, v.whereOutcomesLand.p10toP50, v.whereOutcomesLand.p50toP90, v.whereOutcomesLand.aboveP90].map((x) => Math.round(x * 100)).join(' / ')}%</td><td>${pv(v.whereOutcomesLand.pValue)}</td><td>${pass(v.whereOutcomesLand.pValue)}</td></tr>
+      <tr><td style="text-align:left;white-space:normal">Diebold–Mariano: better than "the balance stays where it is"?</td><td>${Math.abs(v.dieboldMariano.glmVsFlatBalance.meanMissDiffWeeks).toFixed(2)} weeks of outgoings ${v.dieboldMariano.glmVsFlatBalance.meanMissDiffWeeks <= 0 ? 'closer' : 'further'}</td><td>${pv(v.dieboldMariano.glmVsFlatBalance.pValue)}</td><td><span class="${v.dieboldMariano.glmVsFlatBalance.pValue < 0.05 ? 'good' : 'concern'}">${v.dieboldMariano.glmVsFlatBalance.pValue < 0.05 ? 'better' : 'no better'}</span></td></tr>
+    </table>
+    <p class="small">Walk-forward on the sample book: each forecast uses only what was known on its date. A p-value above 0.05 means the test finds no fault. Run on every change, so a bank's model risk team can rerun it on its own data.</p>
+  </div>` : ''}`;
+}
+
 function wireLender(): void {
   const s = state!;
+  bookFile ??= fetch('precomputed/book.json').then((r) => (r.ok ? (r.json() as Promise<BookFile>) : null)).catch(() => null);
+  void bookFile.then((b) => { const el = document.querySelector('#book-out'); if (b && el && state === s && tab === 'lender') fill(el as HTMLElement, bookHtml(b)); });
   const credit = creditSettings();
   void compute<LenderResult>({ kind: 'lender', loan: s.loan, bandK: s.a.bandK, credit }).then(({ cv, ms, why }) => {
     if (state !== s || tab !== 'lender') return; // the person has moved on
@@ -831,16 +889,43 @@ function viewLoan(): string {
     <p class="small" style="margin:10px 0 0">Largest loan that still leaves room: <b>${sar(a.safeLoan?.amount)}</b>${a.safeLoan && a.safeLoan.amount > 0 ? ` at ${sar(a.safeLoan.instalment)} a month (held back by ${esc(a.safeLoan.limitedBy)})` : a.safeLoan ? ` — held back by ${esc(a.safeLoan.limitedBy)}` : ''}. Never more than ${sar(a.safeLoan?.turnoverCap)} (the bank's turnover cap: ${pct(Number(a.audit.assumptions.turnoverCapShare), 0)} of a year's money in${a.settingsSource.find((x) => x.setting.startsWith('Turnover cap'))?.from === 'Nexa' ? ', from Nexa' : ', a stand-in until set in Nexa'}).${a.nexaSizingCheck ? ` ${esc(a.nexaSizingCheck.note)}` : ''}
     <button class="btn ghost" id="l-safe" style="margin-left:8px">Try the largest safe loan</button> <button class="btn" id="l-run">Run</button></p>
   </div>
+  ${shapeCard()}
   <div id="loan-out"><p class="busy">Running the loan…</p></div>`;
+}
+
+/**
+ * Loan shapes: for each term, grace and repayment pattern, the largest amount within the bank's rules, and how
+ * deep the worst futures go (CVaR). Every shape is worth the same to the bank at the loan's own rate.
+ */
+function shapeCard(): string {
+  const st = state!.a.quant?.structure;
+  if (!st) return '';
+  const best = st.best, std = st.standard;
+  const lead = best.amount <= 0 ? 'No shape of loan finds room yet: the cash path cannot carry a new instalment within the bank’s rules, however it is spread.'
+    : best.amount > std.amount ? `Shaped as <b>${esc(best.label)}</b>, the same rules allow <b>${sar(best.amount)}</b>: ${sar(best.amount - std.amount)} more than the standard ${std.tenorMonths}-month level loan${std.amount > 0 ? ` (${sar(std.amount)})` : ', which finds no room'}. The bank gets the same value back at the loan’s own rate.`
+    : `The standard ${std.tenorMonths}-month level loan is already the best shape: ${sar(std.amount)}.`;
+  const limited: Record<string, string> = { cash: 'cash', 'debt cover': 'debt cover', 'turnover cap': 'turnover cap', 'no room': 'no room' };
+  const rows = st.shapes.filter((r) => r.amount > 0).slice(0, 6);
+  return `<div class="card" style="margin-bottom:14px">
+    <h3>Shape the loan to the business</h3>
+    <p style="margin:0 0 8px">${lead}</p>
+    ${rows.length ? `<table><tr><th style="text-align:left">Shape</th><th>Largest safe amount</th><th>Held back by</th><th>Chance past the limit</th><th>Worst 1 in 10 futures, average past the limit</th></tr>
+      ${rows.map((r) => `<tr${pointTip(r.label, [['Largest safe amount', sar(r.amount)], ['Chance past the limit over the term', chance(r.probBeyondLimit)], ['Worst 1 in 10 futures', `on average ${sar(r.cvar10)} past the limit`], ['Weakest debt cover, most likely', times(r.lowestCover)], ['First instalments', r.instalments.slice(0, 6).map((x) => nf.format(Math.round(x))).join(', ')]])} tabindex="0"><td style="text-align:left;white-space:normal">${r.id === best.id ? '<b>' : ''}${esc(r.label)}${r.id === best.id ? '</b>' : ''}</td><td>${sar(r.amount)}</td><td>${esc(limited[r.limitedBy] ?? r.limitedBy)}</td><td>${chance(r.probBeyondLimit)}</td><td>${sar(r.cvar10)}</td></tr>`).join('')}</table>` : ''}
+    ${best.amount > 0 && (best.amount !== state!.loan.amount || best.tenorMonths !== state!.loan.tenorMonths) ? `<p style="margin:10px 0 0"><button class="btn ghost" id="l-shape">Try ${esc(best.label)}, ${sar(best.amount)}</button></p>` : ''}
+    <p class="small">In bold, the shape chosen: of the shapes within 5% of the largest amount, the one whose worst futures go least far past the limit. Every shape keeps the bank’s rules: past the overdraft limit in no more than 1 future in 10, and debt cover at the bank’s floor. The last column is the conditional value at risk: in the worst tenth of futures, how far past the limit the account goes on average. Two shapes that allow the same amount are not equally safe if one goes much deeper. Tested on 171 true futures, the best shape lifted truly safe lending by 18%; the engine read the depth of the worst futures at about half the true figure, so treat that column as a floor.</p>
+  </div>`;
 }
 
 function readLoan(): LoanScenario {
   const v = (id: string) => Number(($(`#${id}`) as HTMLInputElement).value);
   const s = state!;
   const use = ($('#l-use') as HTMLSelectElement).value as LoanUse;
+  const amount = Math.max(0, v('l-amount')), tenorMonths = Math.max(1, Math.round(v('l-tenor')));
   return {
     ...s.loan,
-    amount: Math.max(0, v('l-amount')), tenorMonths: Math.max(1, Math.round(v('l-tenor'))), annualRate: v('l-rate') / 100,
+    // a shaped schedule (grace, seasons) holds only for the amount and term it was made for
+    instalments: s.loan.instalments && s.loan.amount === amount && s.loan.tenorMonths === tenorMonths ? s.loan.instalments : undefined,
+    amount, tenorMonths, annualRate: v('l-rate') / 100,
     rateType: ($('#l-type') as HTMLSelectElement).value as 'flat' | 'reducing', feePct: v('l-fee') / 100, use,
     salesUpliftPct: v('l-uplift') / 100, rampMonths: Math.max(0, Math.round(v('l-ramp'))), extraMonthlyCosts: Math.max(0, v('l-costs')),
     refinanceLenders: use === 'refinance' ? [...new Set(s.data.bureau.filter((b) => b.status === 'Active').map((b) => b.lender))] : [],
@@ -862,6 +947,14 @@ function wireLoan(): void {
   };
   document.querySelectorAll('#main .form input, #main .form select').forEach((el) => el.addEventListener('change', run));
   $('#l-run').addEventListener('click', run);
+  document.querySelector('#l-shape')?.addEventListener('click', () => {
+    const s = state!, b = s.a.quant?.structure?.best;
+    if (!b) return;
+    ($('#l-amount') as HTMLInputElement).value = String(b.amount);
+    ($('#l-tenor') as HTMLInputElement).value = String(b.tenorMonths);
+    s.loan = { ...s.loan, amount: b.amount, tenorMonths: b.tenorMonths, instalments: b.graceMonths || b.seasonal ? b.instalments : undefined };
+    run();
+  });
   $('#l-safe').addEventListener('click', () => {
     const s = state!;
     const as = s.a.audit.assumptions;
@@ -1058,6 +1151,27 @@ function viewFindings(forBank: boolean): string {
   </div>`;
 }
 
+/** Where the risk comes from, in riyals: the expected shortfall past the limit, split exactly between its causes (Shapley). */
+function riskSplitCard(): string {
+  const at = state!.a.quant?.attribution;
+  if (!at || at.shortfall < 100 || !at.shares.length) return '';
+  const top = Math.max(...at.shares.map((x) => x.sar), at.remaining, 1);
+  const bar = (label: string, v: number, sub: string, tip: string) => `<div class="rung"${tip} tabindex="0">
+      <div class="rl"><b>${esc(label)}</b>${sub ? `<span>${esc(sub)}</span>` : ''}</div>
+      <div class="rb"><div class="seg now" style="width:${Math.max(0, Math.min(100, (v / top) * 100)).toFixed(1)}%"></div></div>
+      <div class="rv">${sar(v)}</div></div>`;
+  const shown = at.shares.filter((x) => x.sar >= Math.max(50, at.shortfall * 0.01));
+  const loan = at.loanAmount ? ` with a ${sar(at.loanAmount)} loan in place` : '';
+  return `<div class="card path" style="margin-bottom:14px">
+    <h3>Where the risk comes from, in riyals</h3>
+    <p class="lead" style="margin:0 0 10px">Over the next ${at.months} months${loan}, ${chance(at.chance)} of futures take the account past its limit. Averaged over every future, that is <b>${sar(at.shortfall)}</b> of shortfall. Here it is split between its causes, and the parts add up to the whole.</p>
+    <div class="ladder">${shown.map((x) => bar(x.text, x.sar, `${Math.round((x.sar / at.shortfall) * 100)}% of the shortfall · ${Math.round(x.chance * 100)} points of the chance`,
+      pointTip(x.text, [['Share of the shortfall', sar(x.sar)], ['Share of the chance', `${(x.chance * 100).toFixed(1)} points`], ['Measured on', 'the same futures, with this cause fixed in every order alongside the others']]))).join('')}
+      ${at.remaining >= 50 ? bar('What is left with every cause fixed', at.remaining, 'ordinary ups and downs no change removes', '') : ''}</div>
+    <p class="small">Each cause is set to where a healthy business would have it, in every combination with the others, on the same futures. Its share is its average effect over all the orders in which the fixes could be made (a Shapley value), so two causes that only hurt together are both counted, and nothing is counted twice.</p>
+  </div>`;
+}
+
 function viewChange(): string {
   const { a } = state!;
   const p = a.plan!;
@@ -1083,6 +1197,7 @@ function viewChange(): string {
   <h2>What to change</h2>
   <p class="lead">Each change below was tried on the forecast itself — the same futures run again with the change made — so the effect shown is measured, not guessed. Most useful first.</p>
   ${viewPath()}
+  ${riskSplitCard()}
   ${viewFindings(false)}
   ${p.together ? `<div class="card" style="margin-bottom:14px"><h3>All the measured changes together</h3>${eff(p.together.effect, p.baseline)}</div>` : ''}
   <div class="card">

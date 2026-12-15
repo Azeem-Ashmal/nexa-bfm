@@ -29,8 +29,7 @@ import { BAND_K } from './engine/simulate.js';
 import { termMonths } from './engine/loan.js';
 import { defaultLoan, NO_LEVERS, type LoanScenario } from './engine/scenario.js';
 import { structureLoan, type ShapeResult } from './engine/structure.js';
-import { fitRegimes, regimeNow } from './engine/regime.js';
-import { weeklyMoneyInAdjusted } from './engine/quantview.js';
+import { salesPhase } from './engine/quantview.js';
 import { build, SPECS, type Variant } from './data/generate.js';
 import { loanCum, SCRIPTED_UNTIL, truePath, type TruePath } from './unlock.js';
 
@@ -42,16 +41,6 @@ const PART = process.env.QUANT_PART ?? 'all';
 const CASH_CUTS = [0, 0.5, 0.9];
 const LIMIT_CHANCE = 0.1;
 const r3 = (x: number) => Math.round(x * 1000) / 1000;
-const DETREND = process.env.QUANT_DETREND === '1';
-
-/** Takes out a straight-line trend (least squares over the observed weeks), so a slow slide is not read as a lower state. */
-export function detrend(y: number[]): number[] {
-  const pts = y.map((v, i) => [i, v] as const).filter(([, v]) => Number.isFinite(v));
-  const n = pts.length, mx = pts.reduce((s, [x]) => s + x, 0) / n, my = pts.reduce((s, [, v]) => s + v, 0) / n;
-  const b = pts.reduce((s, [x, v]) => s + (x - mx) * (v - my), 0) / Math.max(1e-9, pts.reduce((s, [x]) => s + (x - mx) ** 2, 0));
-  return y.map((v, i) => v - b * (i - mx));
-}
-
 /** True chance of going past the limit, and the true CVaR of the shortfall (worst 10% of true futures). */
 function truthAt(truths: TruePath[], lc: Float64Array, n: number, shift: number, limit: number): { chance: number; cvar: number } {
   const worst = truths.map((t) => {
@@ -136,13 +125,10 @@ function regimeCase(spec: (typeof SPECS)[number], variant: Variant, cutoffIso: s
   const cutoff = toDay(cutoffIso);
   const data = asKnownOn(build(spec, { fork: { from: cutoff, seed: '0' }, variant, end: cutoffIso, asOf: cutoffIso }), cutoff);
   const m = buildModel(data, cutoff, { method: 'glm' });
-  const raw = weeklyMoneyInAdjusted(m, 78).map((x) => Math.log(Math.max(1, x)));
-  const y = DETREND ? detrend(raw) : raw;
+  const ph = salesPhase(m);
   const ae = expectedVsActual(data, cutoff, { bandK: 1 });
-  const fit = fitRegimes(y, { criterion: 'hq' });
-  if (!fit) return null;
-  const now = regimeNow(fit);
-  return { variant, id: spec.id, cutoff: cutoffIso, aeShortfall: ae?.moneyIn.ratio != null ? r3(1 - ae.moneyIn.ratio) : 0, pLow: r3(now.pLowState), pDeclining: r3(now.pDeclining), oneState: fit.oneState, planted: variant === 'recentBreak' };
+  if (!ph) return null;
+  return { variant, id: spec.id, cutoff: cutoffIso, aeShortfall: ae?.moneyIn.ratio != null ? r3(1 - ae.moneyIn.ratio) : 0, pLow: ph.pLow, warn: ph.warn, spell: ph.spellWeeks, ratio: ph.levelRatio, oneState: ph.oneState, planted: variant === 'recentBreak' };
 }
 
 function auc(pos: number[], neg: number[]): number {
@@ -194,8 +180,10 @@ function main(): void {
       cases: rs.length,
       aucLowState: auc(pos.map((r) => r.pLow), neg.map((r) => r.pLow)),
       aucExistingWarning: auc(pos.map((r) => r.aeShortfall), neg.map((r) => r.aeShortfall)),
-      firesAfterFall: `${pos.filter((r) => r.pLow > 0.7).length} of ${pos.length}`,
-      falseAlarms: `${neg.filter((r) => r.pLow > 0.7).length} of ${neg.length}`,
+      warnsAfterFall: `${pos.filter((r) => r.warn).length} of ${pos.length}`,
+      warnsWithNoFall: `${neg.filter((r) => r.warn).length} of ${neg.length}`,
+      existingWarningAfterFall: `${pos.filter((r) => r.aeShortfall >= 0.1).length} of ${pos.length}`,
+      existingWarningWithNoFall: `${neg.filter((r) => r.aeShortfall >= 0.1).length} of ${neg.length}`,
       byCase: rs,
     };
     console.log('regime', JSON.stringify({ ...(out.regime as object), byCase: undefined }));

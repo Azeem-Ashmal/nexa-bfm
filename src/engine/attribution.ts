@@ -16,6 +16,7 @@ import { DRIVERS, type Driver } from './explain.js';
 import type { Model } from './model.js';
 import { simulateMonthly } from './simulate.js';
 import { round } from './stats.js';
+import type { LoanScenario } from './scenario.js';
 
 export interface RiskShare {
   id: string;
@@ -35,12 +36,14 @@ export interface RiskAttribution {
   chanceRemaining: number;
   shares: RiskShare[];
   drivers: number;
+  /** The loan in place while measuring, if any (SAR), and the months covered. */
+  loanAmount: number | null;
+  months: number;
 }
 
 /** 12-month expected shortfall and chance past the limit for a model, on fixed draws. */
-function risk(m: Model, paths: number, bandK: number | undefined, seed: string): { es: number; p: number } {
-  const T = 12;
-  const sim = simulateMonthly(m, T, { paths, bandK, seed });
+function risk(m: Model, paths: number, bandK: number | undefined, seed: string, loan: LoanScenario | null, T: number): { es: number; p: number } {
+  const sim = simulateMonthly(m, T, { paths, bandK, seed, loan });
   const limit = -m.overdraftLimit;
   let es = 0, bad = 0;
   for (let p = 0; p < paths; p++) {
@@ -55,15 +58,17 @@ function risk(m: Model, paths: number, bandK: number | undefined, seed: string):
  * Exact Shapley values over the drivers that apply (at most `maxDrivers`, the ones with the largest
  * one-at-a-time effect first), on 2^n runs. Returns null when there is no shortfall to explain.
  */
-export function attributeRisk(m: Model, o: { paths?: number; bandK?: number; maxDrivers?: number; drivers?: Driver[] } = {}): RiskAttribution | null {
+export function attributeRisk(m: Model, o: { paths?: number; bandK?: number; maxDrivers?: number; drivers?: Driver[]; loan?: LoanScenario | null; months?: number } = {}): RiskAttribution | null {
   const paths = o.paths ?? 300;
+  const loan = o.loan && o.loan.amount > 0 ? o.loan : null;
+  const T = o.months ?? 12;
   const seed = `attribution|${m.id}|${m.asOf}`;
-  const base = risk(m, paths, o.bandK, seed);
+  const base = risk(m, paths, o.bandK, seed, loan, T);
   if (base.es <= 0 && base.p <= 0) return null;
   let ds = (o.drivers ?? DRIVERS).filter((d) => d.applies(m));
   const maxN = o.maxDrivers ?? 8;
   if (ds.length > maxN) {
-    const solo = ds.map((d) => ({ d, drop: base.es - risk(d.healthy(m), paths, o.bandK, seed).es }));
+    const solo = ds.map((d) => ({ d, drop: base.es - risk(d.healthy(m), paths, o.bandK, seed, loan, T).es }));
     ds = solo.sort((a, b) => b.drop - a.drop).slice(0, maxN).map((x) => x.d);
   }
   const n = ds.length;
@@ -72,7 +77,7 @@ export function attributeRisk(m: Model, o: { paths?: number; bandK?: number; max
   for (let mask = 0; mask < 1 << n; mask++) {
     let mm = m;
     for (let i = 0; i < n; i++) if (mask & (1 << i)) mm = ds[i]!.healthy(mm);
-    v[mask] = mask === 0 ? base : risk(mm, paths, o.bandK, seed);
+    v[mask] = mask === 0 ? base : risk(mm, paths, o.bandK, seed, loan, T);
   }
   const fact = [1];
   for (let i = 1; i <= n; i++) fact[i] = fact[i - 1]! * i;
@@ -93,6 +98,6 @@ export function attributeRisk(m: Model, o: { paths?: number; bandK?: number; max
   return {
     shortfall: round(base.es), remaining: round(all.es), chance: round(base.p, 3), chanceRemaining: round(all.p, 3),
     shares: shares.sort((a, b) => b.sar - a.sar).map((s) => ({ ...s, sar: round(s.sar), chance: round(s.chance, 3) })),
-    drivers: n,
+    drivers: n, loanAmount: loan ? loan.amount : null, months: T,
   };
 }
