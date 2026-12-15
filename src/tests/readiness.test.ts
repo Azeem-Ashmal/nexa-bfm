@@ -164,3 +164,35 @@ test('regulator: the same inputs always give the same answer, and the fingerprin
   assert.notEqual(fingerprint(changed), a1.audit.inputHash);
   assert.ok(Object.keys(a1.audit.assumptions).length >= 10);
 });
+
+test('path to ready: every step raises the safe loan, the path ends at or below its target, and the order holds', () => {
+  for (const id of IDS) {
+    const d = load(id);
+    const a = analyse(d, defaultAsOf(d), fast);
+    const r = a.pathToReady;
+    if (!r) continue;
+    noBadNumbers(r, `${id}.pathToReady`);
+    let prev = r.now.amount;
+    for (const s of r.steps) {
+      assert.ok(s.safeLoan > prev, `${id}: ${s.id} must raise the safe loan`);
+      assert.equal(s.adds, s.safeLoan - prev, `${id}: ${s.id} adds`);
+      prev = s.safeLoan;
+    }
+    assert.ok(r.reach >= prev && r.reach <= r.now.turnoverCap, `${id}: reach within the cap`);
+    assert.equal(r.shortBy, Math.max(0, r.target.amount - r.reach), `${id}: shortBy`);
+    if (r.now.limitedBy === 'turnover cap') assert.equal(r.status, 'ready now', `${id}: at the cap is ready now`);
+    if (r.status === 'not yet') assert.equal(r.reach, 0, `${id}: not yet means no safe loan at the end`);
+    if (r.seasonal) {
+      assert.ok(r.seasonal.range.min <= r.seasonal.range.max, `${id}: seasonal range`);
+      assert.ok(r.seasonal.instalments.length === a.loanTemplate.tenorMonths, `${id}: one instalment a month`);
+    }
+  }
+});
+
+test("path to ready aims at Nexa's indicative amount when Nexa has sized the business", () => {
+  const d = load('grocer');
+  const withNexa: CustomerData = { ...d, nexa: { ...(d.nexa ?? {}), source: 'test', sizing: { indicativeAmount: 300_000, tenorMonths: 24 } } as CustomerData['nexa'] };
+  const r = analyse(withNexa, defaultAsOf(d), fast).pathToReady!;
+  assert.equal(r.target.amount, 300_000);
+  assert.match(r.target.source, /Nexa/);
+});

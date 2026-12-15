@@ -65,13 +65,14 @@ export function bestPaymentDay(m: Model): number {
   return avg.indexOf(Math.max(...avg)) + 1;
 }
 
-export function buildPlan(m: Model, pos: Position, o: PlanOptions): Plan {
-  const baseline = measure(m, NO_LEVERS, o);
-  const actions: Action[] = [];
+/** A change the owner could make that the forecast can measure: run the same futures again with its levers. */
+export interface ChangeCandidate { id: string; title: string; why: string; levers: Partial<Levers> }
+
+/** The changes worth measuring for this business: only those its own statements show could apply. */
+export function changeCandidates(m: Model, pos: Position): ChangeCandidate[] {
   const wk = Math.max(1, weeklyOutgoings(m));
   const sar = (x: number) => `SAR ${Math.round(x).toLocaleString('en-US')}`;
-
-  const candidates: { id: string; title: string; why: string; levers: Partial<Levers> }[] = [];
+  const candidates: ChangeCandidate[] = [];
   if (m.variableRatio > 0.2) {
     candidates.push({
       id: 'suppliers', title: 'Buy 5% cheaper from suppliers',
@@ -113,6 +114,17 @@ export function buildPlan(m: Model, pos: Position, o: PlanOptions): Plan {
       });
     }
   }
+
+  return candidates;
+}
+
+export function buildPlan(m: Model, pos: Position, o: PlanOptions): Plan {
+  const baseline = measure(m, NO_LEVERS, o);
+  const actions: Action[] = [];
+  const wk = Math.max(1, weeklyOutgoings(m));
+  const sar = (x: number) => `SAR ${Math.round(x).toLocaleString('en-US')}`;
+
+  const candidates = changeCandidates(m, pos);
 
   for (const c of candidates) {
     const lv = { ...NO_LEVERS, ...c.levers };

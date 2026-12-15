@@ -137,6 +137,8 @@ export interface SafeLoan {
   instalment: number;
   /** Which limit stopped it going higher. */
   limitedBy: 'cash' | 'debt cover' | 'turnover cap' | 'near-term cash' | 'no room';
+  /** When there is no room at all: what already fails at the smallest loan. */
+  noRoomBecause?: 'cash' | 'debt cover' | 'near-term cash';
   turnoverCap: number;
 }
 
@@ -160,8 +162,13 @@ export function maxSafeLoan(m: Model, template: LoanScenario, o: AssessOptions &
   const floor = o.limits?.debtCoverFloor ?? DEBT_COVER_FLOOR;
   const cap = Math.floor(Math.min(annual * (o.limits?.turnoverCapShare ?? TURNOVER_CAP_SHARE), o.limits?.productMaximum ?? Infinity) / 5000) * 5000;
   const months = termMonths(template);
-  const test = (amount: number): SafeLoan['limitedBy'] | null => {
-    const l = { ...template, amount };
+  // a shaped schedule (template.instalments, e.g. matched to the seasons) keeps its shape: every instalment
+  // scales with the amount, so each amount tried is worth the same to the lender as a level loan of that size
+  const scaled = (amount: number): LoanScenario => template.instalments && template.amount > 0
+    ? { ...template, amount, instalments: template.instalments.map((x) => (x * amount) / template.amount) }
+    : { ...template, amount, instalments: undefined };
+  const test = (amount: number): NonNullable<SafeLoan['noRoomBecause']> | null => {
+    const l = scaled(amount);
     const t = longRun(m, months, { paths, bandK: o.bandK, levers: o.levers, loan: l });
     if (t.probBeyondLimit > 0.1) return 'cash';
     if (t.lowestDebtCoverP50 !== null && t.lowestDebtCoverP50 < floor) return 'debt cover';
@@ -171,14 +178,15 @@ export function maxSafeLoan(m: Model, template: LoanScenario, o: AssessOptions &
   };
   if (cap <= 0) return { amount: 0, instalment: 0, limitedBy: 'no room', turnoverCap: cap };
   const atCap = test(cap);
-  if (atCap === null) return { amount: cap, instalment: round(instalment({ ...template, amount: cap })), limitedBy: 'turnover cap', turnoverCap: cap };
+  const firstPay = (amount: number) => round(scaled(amount).instalments?.[0] ?? instalment({ ...template, amount }));
+  if (atCap === null) return { amount: cap, instalment: firstPay(cap), limitedBy: 'turnover cap', turnoverCap: cap };
   let lo = 0, hi = cap, why: SafeLoan['limitedBy'] = atCap;
   const atSmall = test(5000);
-  if (atSmall !== null) return { amount: 0, instalment: 0, limitedBy: 'no room', turnoverCap: cap };
+  if (atSmall !== null) return { amount: 0, instalment: 0, limitedBy: 'no room', noRoomBecause: atSmall, turnoverCap: cap };
   for (let i = 0; i < 10 && hi - lo > 5000; i++) {
     const mid = Math.round((lo + hi) / 2 / 5000) * 5000;
     const r = test(mid);
     if (r === null) lo = mid; else { hi = mid; why = r; }
   }
-  return { amount: lo, instalment: round(instalment({ ...template, amount: lo })), limitedBy: lo > 0 ? why : 'no room', turnoverCap: cap };
+  return { amount: lo, instalment: lo > 0 ? firstPay(lo) : 0, limitedBy: lo > 0 ? why : 'no room', turnoverCap: cap };
 }
