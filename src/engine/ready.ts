@@ -24,7 +24,7 @@
  * Effort and follow-through chances are stand-ins until the bank's own book shows which advice owners carry out
  * (followup.ts measures exactly that once outcomes exist). Price elasticities are stand-ins by industry.
  *
- * Tested against true futures by `UNLOCK_MODE=path npm run unlock` (docs/proof-and-ceiling.md, round 6).
+ * Tested against true futures by `UNLOCK_MODE=path npm run unlock` (docs/proof-and-ceiling.md, round 7).
  */
 import { maxSafeLoan, loanFails, termMonths, turnoverCapOf, DEBT_COVER_FLOOR, type LendingLimits, type SafeLoan } from './loan.js';
 import { salesPerDay, type Model } from './model.js';
