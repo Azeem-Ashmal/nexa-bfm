@@ -28,6 +28,8 @@ import { BAND_K } from './engine/simulate.js';
 import { addMonths } from './engine/dates.js';
 import type { CustomerData } from './engine/types.js';
 import { budgetRecall, permutationTest, type Case } from './engine/validate.js';
+import { chi2Sf, christoffersen, dieboldMariano, kupiec, murphy } from './engine/forecastchecks.js';
+import { conformalQuantile, intervalScore } from './engine/adaptive.js';
 
 /** Statements from `from` on only: what the engine would see with a shorter history. */
 function trimFrom(d: CustomerData, from: number): CustomerData {
@@ -86,6 +88,7 @@ function main(): void {
   const points: Record<ModelMethod, Point[]> = { glm: [], classic: [] };
   const brier: Record<ModelMethod, number[]> = { glm: [], classic: [] };
   const naiveBrier: number[] = [];
+  const breachProb: number[] = [], breachOut: (0 | 1)[] = [];
   const moneyIn: Record<string, number[]> = { glm: [], classic: [], ets: [], seasonalNaive: [], recentNaive: [] };
   const nowcastErr: Record<string, number[]> = { chainLadder: [], bornhuetterFerguson: [], benktander: [], forecastOnly: [], proRata: [] };
   const warn: { id: string; round: number; flagged: boolean; missedLow: boolean; aeScore: number; headroomScore: number; shortfall: number; tight: boolean; tightBy: number }[] = [];
@@ -140,6 +143,7 @@ function main(): void {
         f.weeks.forEach((w, i) => points[method].push({ id, cutoff, week: i + 1, actual: adj(cutoff + i * 7 + 6), p10: w.p10, p50: w.p50, p90: w.p90, flat: m.cash0, scale }));
         const breached = minActual < -m.overdraftLimit ? 1 : 0;
         brier[method].push((f.probBeyondLimit - breached) ** 2);
+        if (method === 'glm') { breachProb.push(f.probBeyondLimit); breachOut.push(breached); }
         const fIn = f.weeks.reduce((s, w) => s + w.moneyIn, 0);
         if (actualIn > 0) moneyIn[method]!.push(Math.abs(fIn - actualIn) / actualIn);
         if (method !== 'glm') continue;
@@ -349,6 +353,7 @@ function main(): void {
       return { forecasts: neutralPts.length / 13, industryPriors: row(industryPts, industryIn), neutralPriors: row(neutralPts, neutralIn),
         note: 'On generated data the industry priors equal the generator settings; the neutral row is the fairer guide to real-data accuracy.' };
     })(),
+    bankValidation: bankValidation(points, breachProb, breachOut),
     pdCalibration: (() => {
       const n = pdCheck.length, d = pdCheck.reduce((s, x) => s + x.defaulted, 0);
       const bands = [[0, 0.02], [0.02, 0.1], [0.1, 0.5], [0.5, 1.01]].map(([lo, hi]) => {
@@ -370,6 +375,74 @@ function main(): void {
   writeFileSync('out/backtest.json', JSON.stringify(summary, null, 1));
   console.log(JSON.stringify(summary, (k, v) => (k === 'byBusiness' ? undefined : v), 1));
   for (const method of methods) console.log(`byBusiness (${method}):`, JSON.stringify(perMethod[method]!.byBusiness));
+}
+
+/**
+ * The tests a bank's model validation team and SAMA reviewers know, on the same walk-forward forecasts, at the
+ * width the engine ships with (BAND_K). Forecasts made 28 days apart over 13 weeks overlap, so the coverage test
+ * that assumes independent misses is also run on a purged sample: week-13 outcomes from cut-offs at least 91
+ * days apart, so no two outcome windows share a day.
+ */
+function bankValidation(points: Record<ModelMethod, Point[]>, breachProb: number[], breachOut: (0 | 1)[]) {
+  const k = BAND_K.glm;
+  const band = (p: Point) => ({ lo: p.p50 + k * (p.p10 - p.p50), hi: p.p50 + k * (p.p90 - p.p50) });
+  const outside = (p: Point) => { const b = band(p); return p.actual < b.lo || p.actual > b.hi; };
+  const ps = points.glm;
+  const all = kupiec(ps.map(outside), ps.length, 0.2);
+  // purged: per business, week-13 points from cut-offs at least 91 days apart
+  const purged: Point[] = [];
+  for (const id of new Set(ps.map((p) => p.id))) {
+    let last = -Infinity;
+    for (const p of ps.filter((q) => q.id === id && q.week === 13).sort((a, b) => a.cutoff - b.cutoff)) if (p.cutoff - last >= 91) { purged.push(p); last = p.cutoff; }
+  }
+  const kp = kupiec(purged.map(outside), purged.length, 0.2);
+  // misses that bunch together: week-4 outcomes per business in time order (one a cut-off, so 28 days apart)
+  const seq = [...new Set(ps.map((p) => p.id))].flatMap((id) => ps.filter((q) => q.id === id && q.week === 4).sort((a, b) => a.cutoff - b.cutoff).map(outside));
+  const ch = christoffersen(seq, 0.2);
+  // where the outcomes land in the range: 10% below P10, 40% to P50, 40% to P90, 10% above
+  const counts = [0, 0, 0, 0];
+  for (const p of ps) { const b = band(p); counts[p.actual < b.lo ? 0 : p.actual < p.p50 ? 1 : p.actual <= b.hi ? 2 : 3]!++; }
+  const expect = [0.1, 0.4, 0.4, 0.1].map((x) => x * ps.length);
+  const chi = counts.reduce((s, c, i) => s + (c - expect[i]!) ** 2 / expect[i]!, 0);
+  // the GLM against the classic model, and against "the balance stays where it is", on the same weeks
+  const key = (p: Point) => `${p.id}|${p.cutoff}|${p.week}`;
+  const classic = new Map(points.classic.map((p) => [key(p), p]));
+  const pairs = ps.filter((p) => classic.has(key(p)) && p.week === 13);
+  const wisAt = (p: Point) => { const b = band(p), y = p.actual; return ((0.5 * Math.abs(y - p.p50) + 0.1 * ((b.hi - b.lo) + 10 * Math.max(0, b.lo - y) + 10 * Math.max(0, y - b.hi))) / 1.5) / p.scale; };
+  const dmClassic = dieboldMariano(pairs.map(wisAt), pairs.map((p) => wisAt(classic.get(key(p))!)), 4);
+  const wk13 = ps.filter((p) => p.week === 13);
+  const dmFlat = dieboldMariano(wk13.map((p) => Math.abs(p.actual - p.p50) / p.scale), wk13.map((p) => Math.abs(p.actual - p.flat) / p.scale), 4);
+  const mu = murphy(breachProb, breachOut, 10);
+  // adaptive conformal (Gibbs and Candès), as a test of whether online widening would help: walk the week-13
+  // forecasts in date order, and widen or narrow each one by the scores of earlier forecasts whose outcome was
+  // already known on its date (91 days later), stepping the miss rate towards 20%
+  const ordered = [...wk13].sort((a, b) => a.cutoff - b.cutoff);
+  let alpha = 0.2, inAci = 0, used = 0, fed = 0, inFixed = 0;
+  const known = ordered.map((p) => { const b = band(p); return { at: p.cutoff + 91, score: intervalScore(b.lo, b.hi, p.actual) / p.scale, miss: outside(p) }; });
+  const byArrival = [...known].sort((a, b) => a.at - b.at);
+  for (const p of ordered) {
+    // feed every outcome that became known by this forecast's date, once, in the order they arrived
+    while (fed < byArrival.length && byArrival[fed]!.at <= p.cutoff) { alpha += 0.02 * (0.2 - (byArrival[fed]!.miss ? 1 : 0)); fed++; }
+    if (fed < 10) continue;
+    const q = conformalQuantile(byArrival.slice(0, fed).map((x) => x.score), alpha);
+    const b = band(p), s = p.scale;
+    if (!Number.isFinite(q)) continue; // too short a record for this miss rate: no adaptive range yet
+    used++;
+    if (!outside(p)) inFixed++;
+    if (p.actual >= b.lo - q * s && p.actual <= b.hi + q * s) inAci++;
+  }
+  return {
+    note: 'At the shipped width (BAND_K). p-values above 0.05 mean the test finds no fault. Overlapping 13-week windows make the all-weeks Kupiec optimistic; the purged one is the honest one.',
+    coverage: { weeks: ps.length, inside: r3(1 - all.rate), kupiecAllWeeks: { lr: r3(all.lr), pValue: r3(all.pValue) }, purged: { n: kp.n, inside: r3(1 - kp.rate), lr: r3(kp.lr), pValue: r3(kp.pValue) } },
+    clustering: { n: seq.length, missAfterMiss: r3(ch.n11 / Math.max(1, ch.n10 + ch.n11)), missAfterHit: r3(ch.n01 / Math.max(1, ch.n00 + ch.n01)), independencePValue: r3(ch.pInd), conditionalCoveragePValue: r3(ch.pCc) },
+    whereOutcomesLand: { belowP10: r3(counts[0]! / ps.length), p10toP50: r3(counts[1]! / ps.length), p50toP90: r3(counts[2]! / ps.length), aboveP90: r3(counts[3]! / ps.length), chi2: r3(chi), pValue: r3(chi2Sf(chi, 3)) },
+    dieboldMariano: {
+      glmVsClassic: { n: dmClassic.n, meanWisDiff: r3(dmClassic.meanDiff), dm: r2(dmClassic.dm), pValue: r3(dmClassic.pValue) },
+      glmVsFlatBalance: { n: dmFlat.n, meanMissDiffWeeks: r3(dmFlat.meanDiff), dm: r2(dmFlat.dm), pValue: r3(dmFlat.pValue) },
+    },
+    breachBrierMurphy: { n: breachProb.length, brier: r3(mu.brier), reliability: r3(mu.reliability), resolution: r3(mu.resolution), uncertainty: r3(mu.uncertainty) },
+    adaptiveConformal: { week13Forecasts: ordered.length, scored: used, coverageAdaptive: r3(inAci / Math.max(1, used)), coverageFixed: r3(inFixed / Math.max(1, used)) },
+  };
 }
 
 main();
