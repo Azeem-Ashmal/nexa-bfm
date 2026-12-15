@@ -151,36 +151,62 @@ export const DEBT_COVER_FLOOR = 1.25;
 
 export interface LendingLimits { turnoverCapShare?: number; debtCoverFloor?: number; productMaximum?: number }
 
+type Failure = NonNullable<SafeLoan['noRoomBecause']>;
+
+/**
+ * Does a loan of this amount pass the bank's three checks on the simulated futures: the chance of going past
+ * the limit over the term, debt cover in the weakest year, and cash in the next 13 weeks. Null when it passes,
+ * else the first check it fails. A shaped schedule (template.instalments) keeps its shape at any amount.
+ */
+export function loanFails(m: Model, template: LoanScenario, amount: number, o: AssessOptions & { limits?: LendingLimits } = {}): Failure | null {
+  const paths = o.paths ?? 500;
+  const floor = o.limits?.debtCoverFloor ?? DEBT_COVER_FLOOR;
+  const l = scaledLoan(template, amount);
+  const t = longRun(m, termMonths(template), { paths, bandK: o.bandK, levers: o.levers, loan: l });
+  if (t.probBeyondLimit > 0.1) return 'cash';
+  if (t.lowestDebtCoverP50 !== null && t.lowestDebtCoverP50 < floor) return 'debt cover';
+  const n = forecast13(m, { paths, bandK: o.bandK, levers: o.levers, loan: l });
+  if (n.probBeyondLimit > 0.1) return 'near-term cash';
+  return null;
+}
+
+/**
+ * A shaped schedule (template.instalments, e.g. matched to the seasons) keeps its shape: every instalment scales
+ * with the amount, so each amount tried is worth the same to the lender as a level loan of that size.
+ */
+function scaledLoan(template: LoanScenario, amount: number): LoanScenario {
+  return template.instalments && template.amount > 0
+    ? { ...template, amount, instalments: template.instalments.map((x) => (x * amount) / template.amount) }
+    : { ...template, amount, instalments: undefined };
+}
+
+/** The bank's turnover cap for this business, in SAR 5,000 steps. */
+export function turnoverCapOf(m: Model, limits?: LendingLimits): number {
+  const annual = salesPerDay(m) * 365;
+  return Math.floor(Math.min(annual * (limits?.turnoverCapShare ?? TURNOVER_CAP_SHARE), limits?.productMaximum ?? Infinity) / 5000) * 5000;
+}
+
 /**
  * The largest loan the forward cash path can carry, within the bank's own caps. This is a forward check
  * beside Nexa's sizing (which works from history), not a second sizing: where Nexa has an indicative
  * amount, `assessLoan` on that amount is the answer to show.
+ *
+ * A refinance (template.use 'refinance') first pays off the facilities it names: the amount searched and
+ * reported is the new money on top of that payoff, and the payoff counts against the cap.
  */
-export function maxSafeLoan(m: Model, template: LoanScenario, o: AssessOptions & { limits?: LendingLimits } = {}): SafeLoan {
-  const paths = o.paths ?? 500;
-  const annual = salesPerDay(m) * 365;
-  const floor = o.limits?.debtCoverFloor ?? DEBT_COVER_FLOOR;
-  const cap = Math.floor(Math.min(annual * (o.limits?.turnoverCapShare ?? TURNOVER_CAP_SHARE), o.limits?.productMaximum ?? Infinity) / 5000) * 5000;
-  const months = termMonths(template);
-  // a shaped schedule (template.instalments, e.g. matched to the seasons) keeps its shape: every instalment
-  // scales with the amount, so each amount tried is worth the same to the lender as a level loan of that size
-  const scaled = (amount: number): LoanScenario => template.instalments && template.amount > 0
-    ? { ...template, amount, instalments: template.instalments.map((x) => (x * amount) / template.amount) }
-    : { ...template, amount, instalments: undefined };
-  const test = (amount: number): NonNullable<SafeLoan['noRoomBecause']> | null => {
-    const l = scaled(amount);
-    const t = longRun(m, months, { paths, bandK: o.bandK, levers: o.levers, loan: l });
-    if (t.probBeyondLimit > 0.1) return 'cash';
-    if (t.lowestDebtCoverP50 !== null && t.lowestDebtCoverP50 < floor) return 'debt cover';
-    const n = forecast13(m, { paths, bandK: o.bandK, levers: o.levers, loan: l });
-    if (n.probBeyondLimit > 0.1) return 'near-term cash';
-    return null;
+export function maxSafeLoan(m: Model, template: LoanScenario, o: AssessOptions & { limits?: LendingLimits; payoff?: number } = {}): SafeLoan {
+  const payoff = o.payoff ?? 0;
+  const cap = turnoverCapOf(m, o.limits);
+  const room = Math.floor((cap - payoff) / 5000) * 5000;
+  const test = (x: number) => loanFails(m, template, payoff + x, o);
+  const firstPay = (x: number) => {
+    const l = scaledLoan(template, payoff + x);
+    return round(l.instalments?.[0] ?? instalment(l));
   };
-  if (cap <= 0) return { amount: 0, instalment: 0, limitedBy: 'no room', turnoverCap: cap };
-  const atCap = test(cap);
-  const firstPay = (amount: number) => round(scaled(amount).instalments?.[0] ?? instalment({ ...template, amount }));
-  if (atCap === null) return { amount: cap, instalment: firstPay(cap), limitedBy: 'turnover cap', turnoverCap: cap };
-  let lo = 0, hi = cap, why: SafeLoan['limitedBy'] = atCap;
+  if (room <= 0) return { amount: 0, instalment: 0, limitedBy: 'no room', turnoverCap: cap };
+  const atCap = test(room);
+  if (atCap === null) return { amount: room, instalment: firstPay(room), limitedBy: 'turnover cap', turnoverCap: cap };
+  let lo = 0, hi = room, why: SafeLoan['limitedBy'] = atCap;
   const atSmall = test(5000);
   if (atSmall !== null) return { amount: 0, instalment: 0, limitedBy: 'no room', noRoomBecause: atSmall, turnoverCap: cap };
   for (let i = 0; i < 10 && hi - lo > 5000; i++) {

@@ -165,7 +165,7 @@ test('regulator: the same inputs always give the same answer, and the fingerprin
   assert.ok(Object.keys(a1.audit.assumptions).length >= 10);
 });
 
-test('path to ready: every step raises the safe loan, the path ends at or below its target, and the order holds', () => {
+test('path to ready: steps never lower the safe loan, the path ends within the cap, plans are checked, the ceiling holds', () => {
   for (const id of IDS) {
     const d = load(id);
     const a = analyse(d, defaultAsOf(d), fast);
@@ -174,19 +174,51 @@ test('path to ready: every step raises the safe loan, the path ends at or below 
     noBadNumbers(r, `${id}.pathToReady`);
     let prev = r.now.amount;
     for (const s of r.steps) {
-      assert.ok(s.safeLoan > prev, `${id}: ${s.id} must raise the safe loan`);
+      assert.ok(s.safeLoan >= prev, `${id}: ${s.id} must not lower the safe loan`);
       assert.equal(s.adds, s.safeLoan - prev, `${id}: ${s.id} adds`);
       prev = s.safeLoan;
     }
+    if (r.steps.length) assert.ok(prev > r.now.amount, `${id}: a path with steps must raise the safe loan`);
     assert.ok(r.reach >= prev && r.reach <= r.now.turnoverCap, `${id}: reach within the cap`);
     assert.equal(r.shortBy, Math.max(0, r.target.amount - r.reach), `${id}: shortBy`);
     if (r.now.limitedBy === 'turnover cap') assert.equal(r.status, 'ready now', `${id}: at the cap is ready now`);
     if (r.status === 'not yet') assert.equal(r.reach, 0, `${id}: not yet means no safe loan at the end`);
     if (r.seasonal) {
       assert.ok(r.seasonal.range.min <= r.seasonal.range.max, `${id}: seasonal range`);
-      assert.ok(r.seasonal.instalments.length === a.loanTemplate.tenorMonths, `${id}: one instalment a month`);
+      assert.ok(r.seasonal.instalments.length === r.loan.tenorMonths, `${id}: one instalment a month`);
+    }
+    // every plan shown was run on the futures: one that says it reaches the target does
+    for (const p of r.plans) if (p.reaches) assert.ok(p.reach >= r.target.amount - 5000, `${id}: ${p.kind} plan claims the target`);
+    // at most one change of each kind in a plan
+    for (const p of r.plans) {
+      const groups: string[] = p.ids.map((x: string): string => r.options.find((o) => o.id === x)!.group);
+      assert.equal(new Set(groups).size, groups.length, `${id}: ${p.kind} has two changes of one kind`);
+    }
+    // a longer term never needs more of a change than the offered term
+    for (const f of r.frontier) if (f.needed !== null && f.neededLongTerm !== null) assert.ok(f.neededLongTerm <= f.needed + 0.01, `${id}: ${f.id} frontier`);
+    // with the cap lifted and everything made, the ceiling is at least what the path reaches
+    if (r.ceiling && r.steps.length) assert.ok(r.ceiling.amount >= prev - 5000, `${id}: ceiling ${r.ceiling.amount} below the path ${prev}`);
+    // the debt-cover sum explains the measured limit where debt cover holds it
+    if (r.capacity && r.now.limitedBy === 'debt cover' && r.now.amount > 50_000) {
+      const ratio = r.capacity.bySum / r.now.amount;
+      assert.ok(ratio > 0.6 && ratio < 1.5, `${id}: sum ${r.capacity.bySum} against measured ${r.now.amount}`);
     }
   }
+});
+
+test('path to ready finds more than cheaper suppliers: a longer term where debt cover binds, and the changes differ by business', () => {
+  const used = new Set<string>();
+  for (const id of IDS) {
+    const d = load(id);
+    const r = analyse(d, defaultAsOf(d), fast).pathToReady!;
+    for (const o of r.options) used.add(o.group);
+    if (id === 'bakery' || id === 'pharmacy') {
+      const tenor = r.options.find((o) => o.group === 'tenor' && o.adds > 0);
+      assert.ok(tenor, `${id}: a longer term should raise the safe loan when debt cover holds it`);
+      assert.ok(r.plans.some((p) => p.kind === 'bank alone'), `${id}: the bank can get there on its own`);
+    }
+  }
+  for (const g of ['suppliers', 'price', 'payroll', 'tenor', 'grace', 'refinance', 'receivables', 'drawings']) assert.ok(used.has(g), `no ${g} change on any menu`);
 });
 
 test("path to ready aims at Nexa's indicative amount when Nexa has sized the business", () => {

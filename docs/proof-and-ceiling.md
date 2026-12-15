@@ -10,6 +10,38 @@ December 2026. Produced by `npm run proof` (src/proof.ts) and `python3 bench/ben
 - **"100 times better" will not come from forecast accuracy.** The most any method could improve the money-in score is 40–55%, because the rest is noise that no model can foresee. The large multiples are in the probabilities, which could be about 10 times more accurate, and in data and reach (section 5).
 - **Everything here is generated data. No real Nexa data has been used.** Section 1 says what that does and does not prove.
 
+## Round 7: the path to ready as a search, checked on both of the bank's rules (15 December 2026)
+
+Round 5's path chose from five fixed changes, one at a time, and the one it chose was nearly always "buy 5% cheaper from suppliers" (81 of 82). That was not an insight: debt cover usually holds the loan back, and of the five changes only the supplier one moved debt cover. The path now (src/engine/ready.ts):
+
+1. **Builds a menu for each business** from what its own statements show: supplier prices (2%, 5%), own prices with the volume they cost (2%, 4%, with a cautious price elasticity per industry), payroll (5%, 10%), utilities, rent at renewal, irregular spending, owner drawings, rent paid monthly, customers paying sooner (from the measured customer pay delay), suppliers paid later, a line against invoices, and the bank's own levers: a longer term (Nexa's permitted tenors, else 36 and 48 months as stand-ins), three months' grace, refinancing existing facilities into the new loan, the instalment day, repayments matched to the seasons. 10 to 17 changes per sample business.
+2. **Measures each alone** with the same safe-loan search on the same futures.
+3. **Searches the combinations** (one change of each kind, up to four) for three routes: least effort, most likely to be carried through, and what the bank can do on its own. Candidates are picked with an estimate (margin changes add up; a longer term multiplies what that cash carries), and every route shown is run on the futures with all its changes made together.
+4. **The frontier:** for each owner change alone, the smallest amount that makes the target safe, on the offered term and on the longest term, and for a business with no room, for a first SAR 50,000.
+5. **The ceiling:** everything on the menu made, the bank's cap lifted to 60% of a year's sales, and what still holds the loan there.
+6. **The debt-cover sum:** weakest year's cash from trading ÷ the bank's floor − existing debt, per month, times the riyals of loan each riyal of instalment carries. On the samples it lands within about a fifth of the searched amount; it shows the bank officer which term each change moves.
+
+What it finds on the samples: where debt cover binds, the bank's own levers come first. A 36-month term takes the bakery from SAR 355k to its full cap; 48 months takes the pharmacy from SAR 810k to SAR 1.28m. The grocer needs both sides: 5% off suppliers, 48 months and lower bills (SAR 240k to 720k). The distributor is an invoice-finance case: a SAR 475k line against what its customers owe, then a term loan once margin moves. The workshop has no path: in its weakest year it loses SAR 284k before debt against SAR 300k of existing debt, so it needs about SAR 659k a year more (a third of its sales) before any loan, and everything on the menu adds SAR 160k. That floor is the business's, and it is shown in numbers.
+
+Effort scores, the chance each change is carried through, and price elasticities are stand-ins, named on the page, until the bank's own follow-ups (followup.ts) show what owners carry out.
+
+Against the truth (`UNLOCK_MODE=path UNLOCK_PATHS=500 npm run unlock`, same 249 cases, 150 true futures each). The truth check now also replays every new change (price with lost volume and VAT, bills by label, freed cash and its cost, refinanced lines stopped and the payoff made, grace and term in the schedule) and checks **both** of the bank's rules on the truth: the chance of going past the limit over the term, and debt cover in the weakest rolling year (median over true futures, as the engine reads its own).
+
+| | Round 5 path | This round |
+|---|---|---|
+| Cases where the path raises the safe loan | 82 | **129** |
+| SAR raised | 21.3m | **42.8m** |
+| Of which truly safe on cash | 80 cases, SAR 21.1m (98%) | 115 cases, **SAR 37.4m** (89%) |
+| Of which truly safe on cash and debt cover | not checked | 73 cases, SAR 21.2m |
+| Changes used | suppliers 5% in 81 of 82 | 16 different changes: suppliers 56, payroll 46, 36 months 42, suppliers paid later 33, prices 29, drawings 24, 48 months 20, rent 15, invoice line 4, … |
+| Also lent against invoices | – | SAR 1.9m |
+
+By world, the path is truly safe on cash in 99 of 100 lifted cases in `base`, `fatTails` and `recentBreak`. The misses are in `randomWalk` (11 of 19) and `payerLoss` (5 of 10), the two worlds where the engine already over-lends at today's amount (round 4: 33% and 17%); a longer term stretches that error over more months.
+
+The new debt-cover check found a fault that is not the path's: **the engine's own debt-cover reading is optimistic.** Today's amount, with no changes, passes the true cash rule in 86 of 100 cases but both rules in only 40 of 100. The futures put the weakest year's cash from trading too high for the thin-margin businesses (grocer, restaurant): a fraction of a percent on the supplier share is a large share of their margin. Where today's amount does truly pass both rules, the path's amount does too in 13 of 13 cases (SAR 4.1m). The path does not make cover worse: true cover at the path's amount is at least today's in 50 of 64 cases where both exist. Fixing the debt-cover centre is the next accuracy job (the forecast-centre item on the roadmap), and is a change to the engine, not to the path.
+
+The ceiling: in 137 of 249 cases, everything on the menu with the cap lifted carries more than the target: there the limit is the bank's target or cap, not the business. In 82 cases no combination makes any loan safe; nearly all are the 90% opening-balance cuts and the sales-break world, and the page says by how much a year cash from trading would have to rise.
+
 ## Round 6: findings that join the data (15 December 2026)
 
 The path to ready gives plain advice (cheaper suppliers, fewer drawings). This round adds findings on top of it that come from joining one business's data points to each other, each sized in riyals with what to do (src/engine/insights.ts, shown on What to change and, for the bank's ones, on the lender's view):

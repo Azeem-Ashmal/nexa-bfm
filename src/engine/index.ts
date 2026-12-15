@@ -280,7 +280,7 @@ export function analyse(input: CustomerData, asOf: ISODate, o: AnalyseOptions = 
   // Nexa's own sizing, checked forward (not re-sized)
   const nz = data.nexa?.sizing;
   const ready = o.withPlan === false ? null : pathToReady(m, pos, {
-    paths: o.planPaths ?? 500, bandK, loanTemplate: template, limits,
+    paths: o.planPaths ?? 500, bandK, loanTemplate: template, limits, tenors,
     target: nz && nz.indicativeAmount > 0 ? { amount: nz.indicativeAmount, source: `Nexa's indicative amount (${data.nexa?.source ?? 'Nexa Statement analysis'})` } : undefined,
   });
   const insights = o.withPlan === false ? null : findInsights(m, pos, data, { paths: o.planPaths ?? 500, bandK, loanTemplate: template, limits, safe: ready?.now });
