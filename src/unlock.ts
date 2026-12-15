@@ -42,7 +42,7 @@ const CUTS = (process.env.UNLOCK_CUTS ?? '2025-12-01,2026-06-01,2026-12-01').spl
  * into the generator by hand. A forecast made before them cannot know of them, and taking the loan's money out of
  * the truth while its instalments stay in would make the truth unfairly bad, so its cut-offs start after them.
  */
-const SCRIPTED_UNTIL: Record<string, string> = { distributor: '2026-11-11' };
+export const SCRIPTED_UNTIL: Record<string, string> = { distributor: '2026-11-11' };
 const OUT = process.env.UNLOCK_OUT ?? 'out/unlock/unlock.json';
 const STEPS = 30;
 /** Loans up to this share of a year's sales: past the turnover cap, so the cash path, not the cap, sets the limit. */
@@ -59,13 +59,13 @@ const SHAPES: Shape[] = [
   { id: '24m+drawings', tenor: 24, levers: { ...NO_LEVERS, drawingsCutPct: DRAWINGS_CUT } },
 ];
 
-function from(d: CustomerData, day: number): CustomerData {
+export function from(d: CustomerData, day: number): CustomerData {
   return { ...d, lines: d.lines.filter((l) => toDay(l.date) >= day), periods: d.periods.filter((p) => toDay(p.to) >= day) };
 }
 
 /** One true future, day by day from the cut-off: balance less money that is not trading, and owner drawings. */
-interface TruePath { bal: Float64Array; ownerCum: Float64Array; variableCum: Float64Array; otherCum: Float64Array }
-function truePath(full: CustomerData, cutoff: number, end: number): TruePath {
+export interface TruePath { bal: Float64Array; ownerCum: Float64Array; variableCum: Float64Array; otherCum: Float64Array }
+export function truePath(full: CustomerData, cutoff: number, end: number): TruePath {
   const t = new History(from(full, cutoff - 1), end);
   const n = end - cutoff;
   const bal = new Float64Array(n), ownerCum = new Float64Array(n), variableCum = new Float64Array(n), otherCum = new Float64Array(n);
@@ -83,7 +83,7 @@ function truePath(full: CustomerData, cutoff: number, end: number): TruePath {
 }
 
 /** True chance of going past the limit during the term, with a loan and the owner's changes made in each true future. */
-function trueChance(truths: TruePath[], lc: Float64Array, n: number, shift: number, limit: number, lv: Levers): number {
+export function trueChance(truths: TruePath[], lc: Float64Array, n: number, shift: number, limit: number, lv: Levers): number {
   let bad = 0;
   for (const t of truths) {
     for (let i = 0; i < n; i++) {
@@ -95,7 +95,7 @@ function trueChance(truths: TruePath[], lc: Float64Array, n: number, shift: numb
 }
 
 /** Cumulative loan cash by day offset: money in at the start, each instalment out. Same timing as simulate.ts. */
-function loanCum(l: LoanScenario, cutoff: number, n: number): Float64Array {
+export function loanCum(l: LoanScenario, cutoff: number, n: number): Float64Array {
   const out = new Float64Array(n);
   if (l.amount <= 0) return out;
   const start = toDay(l.startDate);
