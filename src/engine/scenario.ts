@@ -51,7 +51,31 @@ export interface Levers {
   instalmentDay: number;
   /** A stress: the largest customer stops paying from today. */
   largestPayerLost?: boolean;
+  /**
+   * Raise prices by this share, e.g. 0.02. Customers buy less as prices rise: volume falls by
+   * `priceElasticity` times the rise, and so does what is bought from suppliers.
+   */
+  priceRisePct?: number;
+  priceElasticity?: number;
+  /** Cut the payroll (WPS) bill by this share: rotas, overtime, unfilled roles. */
+  payrollCutPct?: number;
+  /** Cut electricity, water and telecom bills by this share. */
+  utilitiesCutPct?: number;
+  /** Cut rent by this share (a renegotiated lease). */
+  rentCutPct?: number;
+  /**
+   * Cash freed once from working capital (customers paying sooner, suppliers paid later, a line against
+   * invoices). It stays in the business for as long as the new terms hold.
+   */
+  cashReleased?: number;
+  /** What freeing that cash costs each week (e.g. the fee on a line against invoices). */
+  extraWeeklyCost?: number;
 }
+
+/** Labels of the fixed bills each cut applies to, by what the recurring payment is and who it goes to. */
+export const isPayroll = (what: string, who: string) => /payroll/i.test(what) || /wps/i.test(who);
+export const isUtilities = (what: string, who: string) => /utilit|bill/i.test(what) || /electric|stc|mobily|zain|water/i.test(who);
+export const isRent = (what: string, who: string) => /rent/i.test(what) || /ejar/i.test(who);
 
 export const NO_LEVERS: Levers = {
   supplierCostCutPct: 0, drawingsCutPct: 0, otherCostCutPct: 0, rentMonthly: false, salesChangePct: 0, instalmentDay: 0,
@@ -100,8 +124,13 @@ export function applyLevers(m: Model, lv: Levers): Model {
     let q = { ...p };
     if (q.flow === 'owner') q.amount *= 1 - lv.drawingsCutPct;
     if (lv.instalmentDay > 0 && q.flow === 'debt') q.dayOfMonth = lv.instalmentDay;
-    const isRent = /rent/i.test(q.what) || /ejar/i.test(q.counterparty);
-    if (lv.rentMonthly && isRent && (q.cadence === 'half-yearly' || q.cadence === 'yearly' || q.cadence === 'quarterly')) {
+    const rent = isRent(q.what, q.counterparty);
+    if (q.flow === 'committed') {
+      if (lv.payrollCutPct && isPayroll(q.what, q.counterparty)) q.amount *= 1 - lv.payrollCutPct;
+      else if (lv.rentCutPct && rent) q.amount *= 1 - lv.rentCutPct;
+      else if (lv.utilitiesCutPct && isUtilities(q.what, q.counterparty)) q.amount *= 1 - lv.utilitiesCutPct;
+    }
+    if (lv.rentMonthly && rent && (q.cadence === 'half-yearly' || q.cadence === 'yearly' || q.cadence === 'quarterly')) {
       const months = q.cadence === 'yearly' ? 12 : q.cadence === 'half-yearly' ? 6 : 3;
       q = { ...q, cadence: 'monthly', amount: (q.amount / months) * 1.03, what: `${q.what} (paid monthly)`, lastDay: m.asOf - 20, dayOfMonth: 1 };
     }
@@ -109,14 +138,20 @@ export function applyLevers(m: Model, lv: Levers): Model {
   }
   const lost = lv.largestPayerLost && m.largestPayer ? m.largestPayer : null;
   const onRhythm = lost !== null && m.receipts.some((r) => r.payer === lost);
+  // a price rise: each sale brings in more, fewer sales are made, and suppliers are paid for the goods sold, so
+  // their share of each riyal falls by the rise
+  const price = lv.priceRisePct ?? 0;
+  const revenue = price ? (1 + price) * Math.max(0, 1 - (lv.priceElasticity ?? 0) * price) : 1;
+  const extra = lv.extraWeeklyCost ?? 0;
   return {
     ...m,
-    baseDaily: m.baseDaily * (1 + lv.salesChangePct) * (lost && !onRhythm ? 1 - m.largestPayerShare : 1),
-    receipts: m.receipts.filter((r) => r.payer !== lost).map((r) => ({ ...r, amount: r.amount * (1 + lv.salesChangePct) })),
+    cash0: m.cash0 + (lv.cashReleased ?? 0),
+    baseDaily: m.baseDaily * (1 + lv.salesChangePct) * revenue * (lost && !onRhythm ? 1 - m.largestPayerShare : 1),
+    receipts: m.receipts.filter((r) => r.payer !== lost).map((r) => ({ ...r, amount: r.amount * (1 + lv.salesChangePct) * revenue })),
     largestPayerShare: lost ? 0 : m.largestPayerShare,
-    variableRatio: m.variableRatio * (1 - lv.supplierCostCutPct),
-    otherWeekly: m.otherWeekly * (1 - lv.otherCostCutPct),
-    otherSmallWeekly: m.otherSmallWeekly * (1 - lv.otherCostCutPct),
+    variableRatio: (m.variableRatio * (1 - lv.supplierCostCutPct)) / (1 + price),
+    otherWeekly: m.otherWeekly * (1 - lv.otherCostCutPct) + extra,
+    otherSmallWeekly: m.otherSmallWeekly * (1 - lv.otherCostCutPct) + extra,
     lumps: m.lumps && lv.otherCostCutPct ? { ...m.lumps, logMean: m.lumps.logMean + Math.log(Math.max(0.01, 1 - lv.otherCostCutPct)) } : m.lumps,
     patterns,
   };
