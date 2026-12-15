@@ -32,6 +32,10 @@ import { LAPSE_PRIOR, LAPSE_PRIOR_BY_AGE } from './model.js';
 import { simulateDaily } from './simulate.js';
 import { quantile } from './stats.js';
 import { hashString } from './rng.js';
+import { structureLoan, type LoanStructure } from './structure.js';
+import { attributeRisk, type RiskAttribution } from './attribution.js';
+import { macroOverlay, type MacroOverlay } from './macro.js';
+import { salesPhase, type SalesPhase } from './quantview.js';
 
 /** A short fingerprint of the inputs, so a stored result can be tied to exactly the data it came from. */
 export function fingerprint(d: CustomerData): string {
@@ -58,6 +62,16 @@ export { reviewAdvice, type AdviceReview } from './followup.js';
 export * from './ingest.js';
 export { scoreFeatures, nexaScore, gradeChances, suggestWeights, rankAgreement, updateGradeChances, buildCases, STAND_IN_CARD, NEXA_GRADES, FORWARD_ITEMS_FOR_NEXA, type NexaCard, type NexaCardItem, type ScoreFeatures, type GradeChance } from './nexacard.js';
 export { budgetRecall, permutationTest, psi, type Case, type BudgetRecall, type Permutation } from './validate.js';
+export { structureLoan, type LoanStructure, type ShapeResult } from './structure.js';
+export { attributeRisk, type RiskAttribution, type RiskShare } from './attribution.js';
+export { macroOverlay, conditionalPd, fitSatellite, STAND_IN_MACRO, type MacroOverlay } from './macro.js';
+export { fitRegimes, regimeNow } from './regime.js';
+export { salesPhase, type SalesPhase } from './quantview.js';
+export { fitRecalibration, applyRecalibration, fitHazard } from './survival.js';
+export { potTail, pooledPot, returnLevel, lognormalTail } from './evt.js';
+export { portfolioRiskT, tailDependence, jointDefaultChance } from './dependence.js';
+export { payerShock, eisenbergNoe, debtRank, type ContagionBook } from './contagion.js';
+export * as forecastChecks from './forecastchecks.js';
 
 export * from './types.js';
 export { assessLoan, maxSafeLoan, type LoanAssessment, type SafeLoan } from './loan.js';
@@ -138,8 +152,34 @@ export interface Analysis {
   brief: OwnerBrief;
   /** Why the chance of default is what it is: plain reasons, each with its measured weight. */
   defaultReasons: Explanation | null;
+  /** The quant techniques, each read as an insight for the owner or the lender. */
+  quant: QuantView | null;
   /** For audit: a fingerprint of the inputs, and every assumption used. */
   audit: AuditTrail;
+}
+
+export interface QuantView {
+  /** Loan shapes that keep the bad futures inside the bank's rules, best first (Taking a loan). */
+  structure: LoanStructure | null;
+  /** Why the business is at risk, in riyals, split exactly between the causes (What to change). */
+  attribution: RiskAttribution | null;
+  /** Lower-level sales spell, for early warning. */
+  salesPhase: SalesPhase | null;
+  /** The default chance under Saudi macro scenarios, for IFRS 9 (Lender's view). */
+  macro: MacroOverlay | null;
+}
+
+/** Reads the quant techniques for one business. Each part is null when it cannot say anything useful. */
+export function quantView(m: Model, o: { paths: number; bandK: number; template: LoanScenario; limits: { turnoverCapShare: number; debtCoverFloor: number; productMaximum?: number }; tenors?: number[]; creditNow: CreditView | null; safeLoan: LoanScenario | null }): QuantView {
+  const structure = structureLoan(m, o.template, { paths: Math.min(o.paths, 500), bandK: o.bandK, limits: o.limits, tenors: o.tenors });
+  structure.shapes = structure.shapes.slice(0, 8);
+  // the risk as things stand; when there is none, the risk with the largest safe loan in place, over its term
+  const attribution = attributeRisk(m, { paths: 300, bandK: o.bandK })
+    ?? (o.safeLoan ? attributeRisk(m, { paths: 300, bandK: o.bandK, loan: o.safeLoan, months: Math.min(36, o.safeLoan.tenorMonths + 6) }) : null);
+  const phase = salesPhase(m);
+  const cv = o.creditNow;
+  const macro = cv && cv.pd12m > 0 ? macroOverlay(cv.pd12m, cv.capital.correlation) : null;
+  return { structure, attribution, salesPhase: phase, macro };
 }
 
 export interface AuditTrail {
@@ -168,6 +208,8 @@ export interface AnalyseOptions {
   useSelfCalibration?: boolean;
   /** Skip the lender's view (credit, pricing, seasonal schedule). */
   withCredit?: boolean;
+  /** Skip the quant techniques (loan shaping, risk attribution, sales phase, macro overlay). */
+  withQuant?: boolean;
 }
 
 export function analyse(input: CustomerData, asOf: ISODate, o: AnalyseOptions = {}): Analysis {
@@ -225,7 +267,7 @@ export function analyse(input: CustomerData, asOf: ISODate, o: AnalyseOptions = 
     city: data.customer.city, asOf, position: pos, loanTemplate: template, drivers, bandK, method: m.method, audit, settingsSource,
   };
   if (pos.dataQuality.grade === 'None' || !check.usable) {
-    const partial = { ...base, forecast: null, longRun: null, safeLoan: null, plan: null, pathToReady: null, insights: null, nowcast: null, stress: null, expectedVsActual: null, nexaSizingCheck: null,
+    const partial = { ...base, quant: null, forecast: null, longRun: null, safeLoan: null, plan: null, pathToReady: null, insights: null, nowcast: null, stress: null, expectedVsActual: null, nexaSizingCheck: null,
       calibration: null, creditNow: null, creditAtSafeLoan: null, seasonalSchedule: null, tripwire: null, defaultReasons: null,
       noForecastReason: check.usable ? 'Fewer than 3 full months of statements are held, so there is no history to project from.'
         : check.problems.filter((p) => p.severity === 'stop').map((p) => p.message).join(' ') };
@@ -283,7 +325,13 @@ export function analyse(input: CustomerData, asOf: ISODate, o: AnalyseOptions = 
   const two = simulateDaily(m, 14, { paths: Math.min(paths, 1000), bandK, seed: `${seed}|tripwire` });
   const tripwire = { from: asOf, to: fromDay(day + 13), expected: round(quantile(two.inflowTotal, 0.5)), low: round(quantile(two.inflowTotal, 0.1)) };
   const defaultReasons = credit ? explainDefault(m, null, { paths: Math.min(paths, 800), bandK, ...creditSettings }) : null;
-  const full = { ...base, forecast: fc, longRun: lr, safeLoan: safe, plan, pathToReady: ready, insights, noForecastReason: null, nowcast, stress, expectedVsActual: ae, nexaSizingCheck,
+  const quant = o.withQuant === false ? null : quantView(m, { paths, bandK, template, limits, tenors, creditNow: creditAtSafeLoan && creditAtSafeLoan.pd12m > (creditNow?.pd12m ?? 0) ? creditAtSafeLoan : creditNow, safeLoan: safeLoanScenario });
+  if (quant?.salesPhase?.warn) {
+    const ph = quant.salesPhase;
+    pos.signals.push({ id: 'phase', title: 'Sales level', status: ph.levelRatio < 0.85 ? 'concern' : 'watch',
+      detail: `Sales have moved to a lower level, about ${Math.round((1 - ph.levelRatio) * 100)}% below the usual one once the calendar is taken out (${Math.round(ph.pLow * 100)}% sure). Spells like this have lasted about ${Math.round(ph.spellWeeks)} weeks.` });
+  }
+  const full = { ...base, quant, forecast: fc, longRun: lr, safeLoan: safe, plan, pathToReady: ready, insights, noForecastReason: null, nowcast, stress, expectedVsActual: ae, nexaSizingCheck,
     calibration, creditNow, creditAtSafeLoan, seasonalSchedule, tripwire, defaultReasons };
   return { ...full, brief: ownerBrief(full as Analysis) };
 }

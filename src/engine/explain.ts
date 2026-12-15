@@ -29,9 +29,9 @@ export interface Explanation {
   together: { drivers: string[]; pdDrop: number; pdDropLifetime: number } | null;
 }
 
-interface Driver { id: string; text: (m: Model) => string; applies: (m: Model) => boolean; healthy: (m: Model) => Model }
+export interface Driver { id: string; text: (m: Model) => string; applies: (m: Model) => boolean; healthy: (m: Model) => Model }
 
-const DRIVERS: Driver[] = [
+export const DRIVERS: Driver[] = [
   {
     id: 'cushion', text: () => 'Little cash in the bank against normal spending.',
     applies: (m) => m.cash0 < 4 * weeklyOutgoings(m),
