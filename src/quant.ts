@@ -8,12 +8,19 @@
  *     future. Does it lend more than the standard 24-month level loan, and is that extra truly safe (true chance
  *     of going past the limit within the bank's 1 in 10)? Is the engine's CVaR (average shortfall in the worst
  *     10% of futures) close to the true one?
+ *  3. Calibration on outcomes (survival.ts): from the proof's 12-month default cases (engine chance against the
+ *     true chance, out/proof/proof.json), N outcomes are drawn as a bank would see them (default or not, at the
+ *     true chance), the calibration is fitted on them and scored on held-out businesses. How many outcomes until
+ *     the squashed chances are fixed?
  *  2. Regime switching (regime.ts): does "sales have dropped to a lower level" fire after a planted 25% fall,
  *     and stay quiet when nothing happened?
  *
  * Run: npm run build && node dist/quant.js  (env QUANT_DRAWS, QUANT_PATHS, QUANT_VARIANTS, QUANT_CUTS, QUANT_PART)
  */
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { Rng } from './engine/rng.js';
+import { applyRecalibration, fitRecalibration } from './engine/survival.js';
+import { calibrateChance, fitChanceCurve } from './engine/chance.js';
 import { addDays, addMonths, fromDay, lastDayOfMonth, monthOfDay, toDay } from './engine/dates.js';
 import { buildModel } from './engine/model.js';
 import { position } from './engine/position.js';
@@ -144,6 +151,34 @@ function auc(pos: number[], neg: number[]): number {
   return pos.length && neg.length ? r3(s / (pos.length * neg.length)) : NaN;
 }
 
+/** Calibration against the number of outcomes a bank has seen, on held-out cases. */
+function calibrationCurve() {
+  if (!existsSync('out/proof/proof.json')) return { skipped: 'run npm run proof first' };
+  const proof = JSON.parse(readFileSync('out/proof/proof.json', 'utf8')) as { pds: { variant: string; id: string; cutoff: string; rows: { truth: number; engine: number }[] }[] };
+  const cases = proof.pds.map((c) => c.rows.map((r) => ({ key: `${c.id}`, stated: r.engine, truth: r.truth }))).flat();
+  const ids = [...new Set(cases.map((c) => c.key))];
+  const rng = new Rng('quant|calibration');
+  const out: { outcomes: number; raw: number; logistic: number; isotonic: number }[] = [];
+  for (const N of [25, 50, 100, 200, 500, 1000, 2000]) {
+    let raw = 0, lg = 0, iso = 0, runs = 0;
+    for (let rep = 0; rep < 40; rep++) {
+      // hold out two businesses: the curve must work on businesses it never saw
+      const held = new Set([ids[rng.int(ids.length)]!, ids[rng.int(ids.length)]!]);
+      const train = cases.filter((c) => !held.has(c.key)), test = cases.filter((c) => held.has(c.key));
+      if (!train.length || !test.length) continue;
+      const draws = Array.from({ length: N }, () => { const c = train[rng.int(train.length)]!; return { stated: c.stated, y: (rng.next() < c.truth ? 1 : 0) as 0 | 1 }; });
+      const r = fitRecalibration(draws.map((d) => d.stated), draws.map((d) => d.y));
+      const curve = fitChanceCurve(draws.map((d) => ({ stated: d.stated, observed: d.y })), 'quant');
+      for (const c of test) {
+        raw += Math.abs(c.stated - c.truth); lg += Math.abs(applyRecalibration(c.stated, r) - c.truth); iso += Math.abs(calibrateChance(c.stated, curve) - c.truth);
+      }
+      runs += test.length;
+    }
+    out.push({ outcomes: N, raw: r3(raw / runs), logistic: r3(lg / runs), isotonic: r3(iso / runs) });
+  }
+  return { pairs: cases.length, businesses: ids.length, meanAbsError: out };
+}
+
 function main(): void {
   const t0 = Date.now();
   const out: Record<string, unknown> = { draws: DRAWS, paths: PATHS };
@@ -164,6 +199,10 @@ function main(): void {
       byCase: rs,
     };
     console.log('regime', JSON.stringify({ ...(out.regime as object), byCase: undefined }));
+  }
+  if (PART === 'all' || PART === 'calibration') {
+    out.calibration = calibrationCurve();
+    console.log('calibration', JSON.stringify(out.calibration));
   }
   if (PART === 'all' || PART === 'structure') {
     const cs: StructureCase[] = [];
