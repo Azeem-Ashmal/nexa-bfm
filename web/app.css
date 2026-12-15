@@ -365,6 +365,15 @@ html { scroll-behavior: smooth; scroll-padding-top: 130px; }
   .sure-strip li span[aria-hidden] { font-size: 9.5px; }
 }
 
+/* findings: links between data points, on top of the plain advice */
+.find { padding: 10px 8px; border-top: 1px solid var(--line, rgba(0,0,0,.08)); border-radius: 8px; cursor: pointer; }
+.find:first-of-type { border-top: 0; }
+.find:hover, .find.pinned, .find:focus-visible { background: var(--accent-soft); outline: none; }
+.find .ft { font-weight: 600; line-height: 1.4; }
+.find .fw { font-size: 14px; margin-top: 4px; line-height: 1.45; }
+.find .fa { font-size: 13.5px; margin-top: 6px; line-height: 1.45; color: var(--muted, #6e6e73); }
+.find .fa b { color: var(--ink, #1d1d1f); font-weight: 600; }
+
 /* path to ready: a ladder of safe-loan amounts, each change added to the ones above */
 .ladder { display: grid; gap: 10px; margin: 4px 0 10px; }
 .rung { display: grid; grid-template-columns: minmax(180px, 34%) 1fr 150px; gap: 12px; align-items: center; padding: 6px 8px; border-radius: 10px; cursor: pointer; }

@@ -10,6 +10,33 @@ December 2026. Produced by `npm run proof` (src/proof.ts) and `python3 bench/ben
 - **"100 times better" will not come from forecast accuracy.** The most any method could improve the money-in score is 40–55%, because the rest is noise that no model can foresee. The large multiples are in the probabilities, which could be about 10 times more accurate, and in data and reach (section 5).
 - **Everything here is generated data. No real Nexa data has been used.** Section 1 says what that does and does not prove.
 
+## Round 6: findings that join the data (15 December 2026)
+
+The path to ready gives plain advice (cheaper suppliers, fewer drawings). This round adds findings on top of it that come from joining one business's data points to each other, each sized in riyals with what to do (src/engine/insights.ts, shown on What to change and, for the bank's ones, on the lender's view):
+
+| Finding | What it joins | Fires on the samples |
+|---|---|---|
+| Customer pays late | supplier payments (which follow sales week by week) × money from named customers, matched at every delay 0–90 days | distributor: 42 days, about SAR 596k owed to it at any time; a receivables line up to SAR 475k fits, a term loan does not |
+| Borrowed balance | today's balance × loan and owner money in the last six months | distributor: 43% of the SAR 652k balance is new loans (Tamam) and owner money; trading used SAR 155k |
+| Payer leverage | largest customer × cost structure × safe-loan search | pharmacy: an 8% insurer holds 25% of the borrowing room (SAR 205k) |
+| Lever price | cost structure × debt-cover rule | pharmacy and grocer: 1% off suppliers is worth 2.3–2.6× 1% more sales in safe loan |
+| Timing | each fixed bill's day × the daily balance, last year replayed | workshop: rent on the 19th, not the 1st, cuts days below zero from 19 to 11 |
+| Running-cost break | sales trend × fixed costs | workshop: sales −16% a year, fixed costs flat, stops covering its running costs in about 2 months |
+| Cap binds | turnover cap × what the cash path could carry | coffee: cap SAR 405k, cash path SAR 860k, cap reaches about SAR 475k in six months at its growth |
+| VAT against bank | ZATCA declared sales × money banked, periods with full statements only | none on clean data |
+| Rising dependence | one payer's share, first half of the year against the second | none on the samples |
+
+Across the book, `bookLinks` (in `npm run portfolio`, `sharedCounterparties`) lists payers, suppliers and lenders that several customers share: on the samples, Emkan Finance and Nayifat Finance each lend to two of the seven.
+
+Against the truth (`npm run findings`, six dates, history known on each):
+- Customer pay delay: the generator sets each customer's credit days and payment gap. The distributor was also run with credit days ×0.5, ×1.5 and ×2. Where the finding speaks (14 of 20 cases) it is within 10 days of the truth every time, mean error 3.9 days; it stays silent where the match is weak, and never fires on card-paid businesses.
+- VAT against bank: a 40% gap planted in one return is found in 24 of 35 cases, with no flags on clean data. It misses the distributor (monthly receipts swing with its customers' 42-day delay) and the earliest dates (too few returns).
+- Running-cost break: fires only on the workshop (true trend −18%, found −13% to −16%), never on a growing business.
+
+Tried and dropped: reading debtor days from VAT returns against bank receipts. It found 51 days for the distributor (truth 41) and 31 for the bakery, which has no customer credit at all. Also dropped: the forecast's supplier lead as a measure of cash tied up. The generator pays suppliers after the week's sales, so the 21-day "lead" was customers paying late, not stock.
+
+The samples only show what the generator plants. Real exports are needed to show how often each finding fires and holds.
+
 ## Round 5: the path to ready (15 December 2026)
 
 The "What to change" tab now opens with a **path to ready** (src/engine/ready.ts). It aims at Nexa's indicative amount when Nexa has sized the business, otherwise the bank's turnover cap. From the measured changes the plan already offers, it picks, step by step, the one that raises the largest safe loan the most given the steps before it, and stops when the target is reached, nothing adds more than SAR 10,000, or four steps are taken. A last step matches repayments to the business's weak and strong months (same value to the bank) and runs the safe-loan search again with that shape. `maxSafeLoan` now scales a shaped schedule with the amount, and says what fails when there is no room at all.
@@ -259,6 +286,7 @@ Sources: [Kognitos, AI cash flow forecasting tools 2026](https://www.kognitos.co
 ```
 npm run all                       # as before
 npm run proof                     # about 4 minutes: out/proof/proof.json and moneyin.json
+npm run findings                  # under a minute: out/findings/findings.json, findings against the truth
 npm run unlock                    # about 15 minutes (one core): out/unlock/unlock.json, safe loan against the truth
 UNLOCK_MODE=path npm run unlock   # about 5 minutes: the path to ready, followed in every true future
 pip install statsforecast lightgbm numpy pandas
