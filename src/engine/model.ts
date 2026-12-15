@@ -336,6 +336,10 @@ export function buildModel(data: CustomerData, asOf: number, opts: ModelOptions 
     for (const l of h.lines) {
       if (l.moneyIn > 0 && payers.has(l.counterparty) && classify(l) === 'inflow') inflow[h.idx(toDay(l.date))]! -= l.moneyIn;
     }
+    // subtracting leaves rounding dust (±1e-11) on days that were all rhythm receipts. Left in, a business paid
+    // only by such customers has a "level" of about 1e-13 that can be negative, its month wobble becomes NaN,
+    // and every long-run future with it: the chance of trouble then reads 0 (NaN never falls below the limit).
+    for (let i = 0; i < inflow.length; i++) if (Math.abs(inflow[i]!) < 0.005) inflow[i] = 0;
   }
   const covered = (d: number) => h.isCovered(d);
 
@@ -575,7 +579,7 @@ export function buildModel(data: CustomerData, asOf: number, opts: ModelOptions 
     for (let d = a; d <= b; d++) { f += factor(d); act += inflow[h.idx(d)]!; }
     if (act > 0 && f > 0) mres.push(Math.log(act / (lv * f)));
   }
-  const sigmaMonth = clamp(mres.length >= 6 ? std(mres) : sigmaWeek * 0.6, 0.02, 0.6);
+  const sigmaMonth = clamp(mres.length >= 6 && Number.isFinite(std(mres)) ? std(mres) : sigmaWeek * 0.6, 0.02, 0.6);
 
   // ---- costs that follow sales
   const last6 = months.slice(-6);

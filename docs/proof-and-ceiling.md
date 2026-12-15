@@ -10,6 +10,31 @@ December 2026. Produced by `npm run proof` (src/proof.ts) and `python3 bench/ben
 - **"100 times better" will not come from forecast accuracy.** The most any method could improve the money-in score is 40–55%, because the rest is noise that no model can foresee. The large multiples are in the probabilities, which could be about 10 times more accurate, and in data and reach (section 5).
 - **Everything here is generated data. No real Nexa data has been used.** Section 1 says what that does and does not prove.
 
+## Round 4: judged by lending, not by forecast scores (15 December 2026)
+
+BFM exists to unlock lending that banks hold back because a business does not pass the checks yet. So this round scores the engine on that decision. `npm run unlock` (src/unlock.ts) forks each business at three dates (only the last for the distributor, whose sample has a hand-written loan and owner injection before the others), draws 150 true futures over the term, adds a 24-month working-capital loan to each future day by day, and finds the largest loan whose true chance of going past the overdraft limit during the term stays within 1 in 10. The engine's safe loan uses the same rule on its own futures. The opening balance is also cut by half and by 90% so that cash-rich businesses face the question too. All amounts are capped at the bank's turnover cap (a fifth of a year's sales). 249 cases per loan shape.
+
+| Loan shape | Truly safe lending | Engine allows | Left on the table | Lent that should not be | Wrongly "no room" | Wrongly approved |
+|---|---|---|---|---|---|---|
+| 24 months | SAR 84.7m | SAR 72.2m | SAR 20.3m (24%) | SAR 7.8m (9%) | 32 of 249 | 7 |
+| 24 months, owner drawings cut 30% | SAR 96.7m | SAR 77.3m | SAR 23.3m (24%) | SAR 3.9m (4%) | 42 | 5 |
+| 48 months | SAR 80.9m | SAR 65.1m | SAR 26.2m (32%) | SAR 10.4m (13%) | 40 | 11 |
+
+By world (24 months): the engine leaves 29–30% on the table in `base` and `fatTails` with no over-lending; after a sales fall (`recentBreak`) it leaves 70% on the table; when the level wanders (`randomWalk`) it over-lends 33% of the truly safe amount, and after the largest payer starts leaving (`payerLoss`) 17%. The errors are per business and per situation, not one bias: moving the engine's cut-off from 10% to 15–50% unlocks about one riyal of bad lending for every riyal of good lending it adds, and a cut-off chosen on four worlds and tested on the fifth comes back at 10%.
+
+What each technique did to that decision:
+
+| Technique | Lending left on the table | Over-lent | Kept? |
+|---|---|---|---|
+| Today's engine | 24% | 9% | — |
+| Kalman local level with CUSUM changepoint, replacing the level check (3 settings) | 24% | 9% | No: cash CRPS 4–9% worse in `base`, `fatTails`, `recentBreak`; the fitted noise ratio sat at its maximum, so it followed single weeks |
+| A sudden fall fitted as a one-off step, not a trend (intervention analysis) | 24% | 9% | No: 13-week median error better after a fall (5.3% → 4.2%) and when the level wanders (7.4% → 5.5%), but lending decisions did not move |
+| Isotonic calibration fitted on four worlds, tested on the fifth | 39% | 9% | No: chance error rose (0.145 → 0.171); a curve borrowed from other situations misleads. It has to come from the bank's own outcomes |
+| Owner drawings cut 30% as a path to "ready" | — | — | Measured: raises truly safe lending 14%. Of the 161 cases short of the cap, it lifts the engine's amount in 11 (SAR 5.1m), and 9 of those 11 are truly safe |
+| 48-month term as a path to "ready" | — | — | Never lifts the safe amount here: a smaller instalment does not make up for two more years of exposure |
+
+**A bug this found.** A business paid only by regular customers (the distributor) has no "smooth" sales once those customers are taken out, but subtraction left rounding dust of about ±1e-11 a day. Its level could be negative, its month wobble NaN, and every monthly future NaN, so the long-run chance of trouble read 0. In the `payerLoss` world at June 2026 the true 12-month default chance was 28.5% and the engine said 0%. Fixed in model.ts (dust set to zero, a finite guard on the month wobble) with a test; it now says 6.7%. The proof otherwise moves little: cash CRPS −1% to −3%, 12-month default error 0.315 → 0.308 in `base`. In the sample, the distributor's own calendar effects were measured from that dust; they now fall back to the industry pattern.
+
 ## Round 3: fixing the centre (14 December 2026)
 
 Four fixes for the off-centre forecast were built as switches and each measured on the full harness (200 true futures, 5 worlds), against the engine as it stood. Only one helped, and it is now on by default.
@@ -214,6 +239,7 @@ Sources: [Kognitos, AI cash flow forecasting tools 2026](https://www.kognitos.co
 ```
 npm run all                       # as before
 npm run proof                     # about 4 minutes: out/proof/proof.json and moneyin.json
+npm run unlock                    # about 15 minutes (one core): out/unlock/unlock.json, safe loan against the truth
 pip install statsforecast lightgbm numpy pandas
 npm run bench                     # about 6 minutes: out/proof/benchmark.json and the tables above
 ```
