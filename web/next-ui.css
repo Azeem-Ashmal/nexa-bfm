@@ -218,17 +218,17 @@
 /* ===== motion for the draft design: arrive in order, draw, grow, breathe ===== */
 [data-ui=new] .enter, [data-ui=new] .enter .kpis > .card, [data-ui=new] .enter .grid > .card, [data-ui=new] .enter .verdict, [data-ui=new] .enter .action,
 [data-ui=new] .enter .g-verdict, [data-ui=new] .enter .g-row > *, [data-ui=new] .enter .g-help, [data-ui=new] .enter .g-sure, [data-ui=new] .enter .card svg { animation: none; }
-.cascade { opacity: 0; transform: translateY(18px) scale(.985); filter: blur(10px); }
-.cascade.cascade-in { opacity: 1; transform: none; filter: blur(0); transition: opacity .6s ease var(--d, 0ms), transform .85s var(--spring) var(--d, 0ms), filter .7s ease var(--d, 0ms); }
+.cascade { opacity: 0; transform: translateY(8px); filter: blur(3px); }
+.cascade.cascade-in { opacity: 1; transform: none; filter: blur(0); transition: opacity .38s ease var(--d, 0ms), transform .5s cubic-bezier(.2, .7, .2, 1) var(--d, 0ms), filter .4s ease var(--d, 0ms); }
 @keyframes ln-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
 @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes bar-up { from { transform: scaleY(0); } to { transform: scaleY(1); } }
 .chart.prime:not(.go):not(.done) .ln { stroke-dasharray: 1; stroke-dashoffset: 1; }
-.chart.go:not(.done) .ln { stroke-dasharray: 1; animation: ln-draw 1.3s cubic-bezier(.3, .7, .2, 1) calc(var(--i, 0) * .14s + .1s) both; }
+.chart.go:not(.done) .ln { stroke-dasharray: 1; animation: ln-draw .85s cubic-bezier(.3, .7, .2, 1) calc(var(--i, 0) * .08s + .05s) both; }
 .chart.prime:not(.go):not(.done) .bd { opacity: 0; }
-.chart.go:not(.done) .bd { animation: fade-in 1s ease .4s both; }
+.chart.go:not(.done) .bd { animation: fade-in .6s ease .25s both; }
 .chart.prime:not(.go):not(.done) .br { transform: scaleY(0); }
-.chart.go:not(.done) .br { transform-box: fill-box; animation: bar-up .8s var(--spring) calc(var(--i, 0) * 16ms) both; }
+.chart.go:not(.done) .br { transform-box: fill-box; animation: bar-up .55s cubic-bezier(.2, .7, .2, 1) calc(var(--i, 0) * 10ms) both; }
 .chart.prime .br { transform-box: fill-box; }
 .g-verdict .badge path { stroke-dasharray: 1; stroke-dashoffset: 1; animation: ln-draw .6s cubic-bezier(.3, .7, .2, 1) .45s forwards; }
 @keyframes ping { from { transform: scale(1); opacity: .45; } to { transform: scale(3.6); opacity: 0; } }

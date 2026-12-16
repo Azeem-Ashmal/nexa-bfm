@@ -17,7 +17,7 @@ function watch(el: Element, fn: (batch: number) => void): void {
       seen!.unobserve(e.target);
       const f = todo.get(e.target);
       todo.delete(e.target);
-      f?.(Math.min(k++, 9));
+      f?.(Math.min(k++, 5));
     }
   }, { rootMargin: '0px 0px -5% 0px' });
   todo.set(el, fn);
@@ -32,9 +32,9 @@ export function stage(main: HTMLElement): void {
     el.dataset.staged = '1';
     el.classList.add('cascade');
     watch(el, (k) => {
-      el.style.setProperty('--d', `${k * 60}ms`);
+      el.style.setProperty('--d', `${k * 35}ms`);
       el.classList.add('cascade-in');
-      window.setTimeout(() => { el.classList.remove('cascade', 'cascade-in'); el.style.removeProperty('--d'); }, 1100 + k * 60);
+      window.setTimeout(() => { el.classList.remove('cascade', 'cascade-in'); el.style.removeProperty('--d'); }, 800 + k * 35);
     });
   });
 }
@@ -56,5 +56,5 @@ export function drawIn(chart: HTMLElement): void {
   });
   chart.classList.add('prime');
   if (chart.classList.contains('go')) return; // already on screen: the new drawing plays at once
-  watch(chart, () => { chart.classList.add('go'); window.setTimeout(() => chart.classList.add('done'), 1900); });
+  watch(chart, () => { chart.classList.add('go'); window.setTimeout(() => chart.classList.add('done'), 1300); });
 }

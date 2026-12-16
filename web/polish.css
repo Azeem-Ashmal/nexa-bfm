@@ -16,8 +16,8 @@
 #tip { overflow-wrap: break-word; }
 
 /* ---------- moving between screens: the old one blurs away, the new one arrives (see leaveThen) */
-#main { transition: opacity .19s ease, filter .19s ease, transform .19s ease; }
-#main.leaving { opacity: 0; filter: blur(12px); transform: translateY(-8px) scale(.994); pointer-events: none; }
+#main { transition: opacity .15s ease, filter .15s ease, transform .15s ease; }
+#main.leaving { opacity: 0; filter: blur(3px); transform: translateY(-3px); pointer-events: none; }
 
 /* ---------- every <details> opens like a drawer, not a jump */
 :root { interpolate-size: allow-keywords; }
