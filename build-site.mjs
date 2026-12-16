@@ -13,6 +13,8 @@ await rm(site, { recursive: true, force: true });
 await mkdir(join(site, 'web'), { recursive: true });
 await cp(join(root, 'web', 'index.html'), join(site, 'index.html'));
 await cp(join(root, 'web', 'app.css'), join(site, 'web', 'app.css'));
+await cp(join(root, 'web', 'polish.css'), join(site, 'web', 'polish.css'));
+await cp(join(root, 'web', 'next-ui.css'), join(site, 'web', 'next-ui.css')); // the draft design's styles, requested only with ?ui=new
 for (const d of ['web', 'engine']) await cp(join(root, 'dist', d), join(site, 'dist', d), { recursive: true, filter: noMaps });
 await cp(join(root, 'data'), join(site, 'data'), { recursive: true, filter: (src) => !/\.(csv|txt)$/.test(src) });
 // Start fetching the page's modules and its first data file straight away, instead of discovering them one import at a time.

@@ -11,21 +11,33 @@ import { Computer, NEED_DATA, type LenderResult, type LoadResult, type Request }
 import { toDay, formatMonth } from '../engine/dates.js';
 import { dataOf, getBusiness, listBusinesses } from './store.js';
 import { renderManage, showManage, type Hooks, type MockEntry } from './manage.js';
+import { stage, drawIn } from './motion.js';
+import { NEW_UI, styleReady, tidy, watchLayout, infoDot, glanceTop, sureNew, signalsNew, cushionMeter, coverMeter, shortenLeads, tipSplit, spark, calm, deltas } from './next-ui.js';
 
 // ---------- formatting
 const nf = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
-const sar = (x: number | null | undefined) => (x === null || x === undefined || !Number.isFinite(x) ? '–' : `SAR ${nf.format(Math.round(x))}`);
-const num = (x: number | null | undefined) => (x === null || x === undefined || !Number.isFinite(x) ? '–' : nf.format(Math.round(x)));
-const short = (x: number) => {
-  const a = Math.abs(x);
-  return a >= 1e6 ? `${(x / 1e6).toFixed(1)}m` : a >= 1e3 ? `${Math.round(x / 1e3)}k` : a >= 20 ? `${Math.round(x)}` : `${x.toFixed(1)}`;
-};
+export const sar = (x: number | null | undefined) => (x === null || x === undefined || !Number.isFinite(x) ? '–' : `SAR ${nf.format(Math.round(x))}`);
+export const num = (x: number | null | undefined) => (x === null || x === undefined || !Number.isFinite(x) ? '–' : nf.format(Math.round(x)));
+/** Axis labels that are all different: more decimals are added until no two ticks read the same. */
+export function axisLabels(vals: number[], unit = ''): string[] {
+  const top = Math.max(...vals.map(Math.abs));
+  const one = (x: number, dp: number) => {
+    const a = Math.abs(x);
+    if (a < 1e-9) return '0';
+    return a >= 1e6 || (top >= 1e6 && a >= 1e5) ? `${(x / 1e6).toFixed(Math.max(1, dp))}m` : a >= 1e3 ? `${(x / 1e3).toFixed(Math.max(0, dp - 1))}k` : x.toFixed(a >= 20 ? Math.max(0, dp - 1) : Math.max(1, dp));
+  };
+  for (let dp = 1; dp <= 4; dp++) {
+    const out = vals.map((v) => one(v, dp));
+    if (new Set(out).size === out.length) return out.map((t) => `${t}${t === '0' ? '' : unit}`);
+  }
+  return vals.map((v) => `${one(v, 4)}${unit}`);
+}
 const pct = (x: number | null | undefined, dp = 1) => (x === null || x === undefined || !Number.isFinite(x) ? '–' : `${(x * 100).toFixed(dp)}%`);
 const chance = (p: number) => (p < 0.005 ? 'under 1%' : p > 0.995 ? 'over 99%' : `${Math.round(p * 100)}%`);
 const ordinal = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] ?? 'th'}`;
 const times = (x: number | null | undefined) => (x === null || x === undefined || !Number.isFinite(x) ? '–' : `${x.toFixed(2)}×`);
-const day = (iso: string) => new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
-const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+export const day = (iso: string) => new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+export const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as T;
 
 // ---------- "where does this number come from": every figure can carry its working
@@ -36,13 +48,13 @@ const TAB_NAMES: Record<string, string> = {
 };
 const rowsHtml = (rows: [string, string][]) =>
   rows.length ? `<table class="tip-in">${rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join('')}</table>` : '';
-const tipHtml = (s: Src) => `<div class="tip-h">How it is worked out</div><div class="tip-how">${esc(s.how)}</div>${rowsHtml(s.inputs ?? [])}`
+const tipHtml = (s: Src) => `<div class="tip-h">How it is worked out</div><div class="tip-how">${NEW_UI ? tipSplit(s.how) : esc(s.how)}</div>${rowsHtml(s.inputs ?? [])}`
   + `<div class="tip-from"><span>Source</span>${esc(s.from)}</div>`
   + (s.go ? `<button class="tip-go" data-go="${s.go}">Open ${esc(TAB_NAMES[s.go] ?? s.go)} &rarr;</button>` : '');
 /** Attributes that make an element explain itself on hover, focus or tap. */
 const explain = (s: Src) => ` data-tip="${esc(tipHtml(s))}" tabindex="0"`;
 /** A short tip for a chart point or table cell: a title and a few label–value rows. */
-const pointTip = (title: string, rows: [string, string][]) => ` data-tip="${esc(`<div class="tip-h">${esc(title)}</div>${rowsHtml(rows)}`)}"`;
+export const pointTip = (title: string, rows: [string, string][]) => ` data-tip="${esc(`<div class="tip-h">${esc(title)}</div>${rowsHtml(rows)}`)}"`;
 
 const SRC = {
   statements: 'Bank statements held in Nexa: the last 12 full months, a month with no statement left out (never counted as zero).',
@@ -58,35 +70,62 @@ interface ChartOpts {
   compare?: { p50: number[]; label: string };
   rules?: { value: number; label: string; tone: 'zero' | 'limit' | 'safety' }[];
   height?: number;
+  /** Fix the vertical range (and so the gridlines), for charts of a share or a chance. */
+  domain?: [number, number];
+  ticks?: number;
+  /** Written after each axis figure, such as %. */
+  unit?: string;
   /** How a value reads in the hover tip (default: whole riyals). */
   fmt?: (v: number) => string;
   /** Rows of the hover tip for forecast point i, in place of the default most-likely-and-range rows. */
   tip?: (i: number) => [string, string][];
 }
-function bandChart(s: BandSeries, o: ChartOpts = {}): string {
-  const W = 900, H = o.height ?? 300, L = 64, R = 16, T = 14, B = 30;
+/** Charts are drawn at the width they are shown at, so their text and lines are the same size on every chart and every screen. */
+const chartFns = new Map<number, (w: number, h: number) => string>();
+let chartSeq = 0;
+export function chart(height: number, draw: (w: number, h: number) => string): string {
+  const id = ++chartSeq;
+  chartFns.set(id, draw);
+  if (chartFns.size > 600) chartFns.delete(chartFns.keys().next().value!);
+  return `<div class="chart" data-cid="${id}" data-h="${height}" style="min-height:${height}px"></div>`;
+}
+const bandChart = (s: BandSeries, o: ChartOpts = {}): string => chart(o.height ?? 300, (w, h) => drawBand(w, h, s, o));
+const barChart = (labels: string[], series: { values: number[]; color: string; name: string }[], height = 240, fmt: (v: number) => string = num, unit = ''): string =>
+  chart(height, (w, h) => drawBars(w, labels, series, h, fmt, unit));
+export const labelStep = (labels: string[], room: number) => {
+  const widest = Math.max(...labels.map((l) => l.length), 1) * 6.3 + 22;
+  return Math.max(1, Math.ceil(labels.length / Math.max(2, Math.floor(room / widest))));
+};
+
+function drawBand(W: number, H: number, s: BandSeries, o: ChartOpts): string {
+  const R = 16, T = 14, B = 30;
   const fmt = o.fmt ?? num;
   const past = o.past ?? { labels: [], values: [] };
   const n = past.labels.length + s.labels.length;
   const data = [...past.values, ...s.p10, ...s.p90, ...(o.compare?.p50 ?? [])];
   let lo = Math.min(...data), hi = Math.max(...data);
-  // show a reference line only when it is near the data, so a healthy business's band is not flattened
-  const near = (v: number) => v >= lo - (hi - lo) * 0.6 && v <= hi + (hi - lo) * 0.6;
-  o = { ...o, rules: (o.rules ?? []).filter((r) => near(r.value)) };
-  for (const r of o.rules!) { lo = Math.min(lo, r.value); hi = Math.max(hi, r.value); }
-  const pad = (hi - lo) * 0.08 || 1;
-  lo -= pad; hi += pad;
+  if (o.domain) { [lo, hi] = o.domain; }
+  else {
+    // show a reference line only when it is near the data, so a healthy business's band is not flattened
+    const near = (v: number) => v >= lo - (hi - lo) * 0.6 && v <= hi + (hi - lo) * 0.6;
+    o = { ...o, rules: (o.rules ?? []).filter((r) => near(r.value)) };
+    for (const r of o.rules!) { lo = Math.min(lo, r.value); hi = Math.max(hi, r.value); }
+    const pad = (hi - lo) * 0.08 || 1;
+    lo -= pad; hi += pad;
+  }
+  const ticks = o.ticks ?? 5;
+  const tickVals = Array.from({ length: ticks + 1 }, (_, k) => lo + ((hi - lo) * k) / ticks);
+  const tickText = axisLabels(tickVals, o.unit ?? '');
+  const L = Math.ceil(Math.max(...tickText.map((t) => t.length)) * 6.4) + 18;
   const x = (i: number) => L + (i / Math.max(1, n - 1)) * (W - L - R);
   const y = (v: number) => T + (1 - (v - lo) / (hi - lo)) * (H - T - B);
   const off = past.labels.length;
-  const ticks = 5;
   let g = '';
-  for (let k = 0; k <= ticks; k++) {
-    const v = lo + ((hi - lo) * k) / ticks;
-    g += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="#edf0f5"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end">${short(v)}</text>`;
-  }
+  tickVals.forEach((v, k) => {
+    g += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="#edf0f5"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end">${tickText[k]}</text>`;
+  });
   const labels = [...past.labels, ...s.labels];
-  const every = Math.ceil(n / 9);
+  const every = labelStep(labels, W - L - R);
   labels.forEach((lb, i) => { if (i % every === 0) g += `<text x="${x(i)}" y="${H - 10}" text-anchor="${x(i) > W - R - 24 ? 'end' : 'middle'}">${esc(lb)}</text>`; });
   const path = (vals: number[], start: number) => vals.map((v, i) => `${i ? 'L' : 'M'}${x(start + i).toFixed(1)},${y(v).toFixed(1)}`).join('');
   const area = (a: number[], b: number[], start: number) =>
@@ -120,27 +159,30 @@ function bandChart(s: BandSeries, o: ChartOpts = {}): string {
   return `<svg viewBox="0 0 ${W} ${H}" role="img">${g}</svg>`;
 }
 
-function barChart(labels: string[], series: { values: number[]; color: string; name: string }[], height = 240, fmt: (v: number) => string = num): string {
-  const W = 900, H = height, L = 64, R = 10, T = 12, B = 28;
+function drawBars(W: number, labels: string[], series: { values: number[]; color: string; name: string }[], H: number, fmt: (v: number) => string, unit: string): string {
+  const R = 10, T = 12, B = 28;
   const all = series.flatMap((s) => s.values).concat(0);
   let lo = Math.min(...all), hi = Math.max(...all);
   const pad = (hi - lo) * 0.08 || 1;
   hi += pad; if (lo < 0) lo -= pad;
+  const tickVals = Array.from({ length: 5 }, (_, k) => lo + ((hi - lo) * k) / 4);
+  const tickText = axisLabels(tickVals, unit);
+  const L = Math.ceil(Math.max(...tickText.map((t) => t.length)) * 6.4) + 18;
   const y = (v: number) => T + (1 - (v - lo) / (hi - lo)) * (H - T - B);
   const n = labels.length, slot = (W - L - R) / n, bw = (slot * 0.74) / series.length;
+  const every = labelStep(labels, W - L - R);
   let g = '';
-  for (let k = 0; k <= 4; k++) {
-    const v = lo + ((hi - lo) * k) / 4;
-    g += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="#edf0f5"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end">${short(v)}</text>`;
-  }
+  tickVals.forEach((v, k) => {
+    g += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="#edf0f5"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end">${tickText[k]}</text>`;
+  });
   g += `<line x1="${L}" x2="${W - R}" y1="${y(0)}" y2="${y(0)}" stroke="#9aa2b1"/>`;
   labels.forEach((lb, i) => {
     series.forEach((s, j) => {
       const v = s.values[i]!;
       const x0 = L + i * slot + slot * 0.13 + j * bw;
-      g += `<rect x="${x0}" y="${Math.min(y(v), y(0))}" width="${bw - 1}" height="${Math.abs(y(v) - y(0))}" fill="${v < 0 ? 'var(--concern)' : s.color}" rx="1.5"/>`;
+      g += `<rect x="${x0}" y="${Math.min(y(v), y(0))}" width="${Math.max(1, bw - 1)}" height="${Math.abs(y(v) - y(0))}" fill="${v < 0 ? 'var(--concern)' : s.color}" rx="1.5"/>`;
     });
-    if (i % Math.ceil(n / 12) === 0) g += `<text x="${L + i * slot + slot / 2}" y="${H - 9}" text-anchor="middle">${esc(lb)}</text>`;
+    if (i % every === 0) g += `<text x="${L + i * slot + slot / 2}" y="${H - 9}" text-anchor="middle">${esc(lb)}</text>`;
     g += `<g class="hit bar"${pointTip(lb, series.map((s) => [s.name, fmt(s.values[i]!)]))}><rect x="${L + i * slot}" y="${T}" width="${slot}" height="${H - T - B}"/></g>`;
   });
   return `<svg viewBox="0 0 ${W} ${H}" role="img">${g}</svg>`;
@@ -148,8 +190,11 @@ function barChart(labels: string[], series: { values: number[]; color: string; n
 
 const legend = (items: [string, string][]) =>
   `<div class="legend">${items.map(([c, t]) => `<span><i style="background:${c}"></i>${esc(t)}</span>`).join('')}</div>`;
-const kpi = (label: string, value: string, note = '', tone = '', src?: Src) =>
-  `<div class="card kpi${src ? ' explained' : ''}"${src ? explain(src) : ''}><div class="label">${esc(label)}</div><div class="value ${tone}">${value.replace(/^SAR /, '<span class="cur">SAR</span>')}</div>${note ? `<div class="note">${note}</div>` : ''}</div>`;
+const kpi = (label: string, value: string, note = '', tone = '', src?: Src, meter = '') => {
+  const longNote = NEW_UI && src && note.replace(/<[^>]*>/g, '').length > 56;
+  const s = longNote ? { ...src, inputs: [...(src.inputs ?? []), ['In full', note.replace(/<[^>]*>/g, '')] as [string, string]] } : src;
+  return `<div class="card kpi${src ? ' explained' : ''}"${s ? explain(s) : ''}><div class="label">${esc(label)}</div><div class="value ${tone}">${value.replace(/^SAR /, '<span class="cur">SAR</span>')}</div>${note ? `<div class="note">${note}</div>` : ''}${NEW_UI ? meter : ''}</div>`;
+};
 
 // ---------- heavy work happens off the page
 /** The numbers are worked out in a background worker so the page never freezes. If workers are unavailable the same code runs on the page. */
@@ -182,8 +227,32 @@ function compute<T>(req: Request): Promise<T> {
 let dataVersion = 0;
 const sent = new Set<string>();
 
+/** The heavy results (the lender's view, a loan run) are kept for as long as the business stays loaded, so coming back to a screen costs nothing. */
+function cached<T>(s: State, req: Request): Promise<T> {
+  const cache = (s.cache ??= new Map());
+  const key = JSON.stringify(req);
+  let hit = cache.get(key) as Promise<T> | undefined;
+  if (!hit) {
+    hit = compute<T>(req);
+    cache.set(key, hit);
+    if (cache.size > 16) cache.delete(cache.keys().next().value!);
+    hit.catch(() => cache.delete(key));
+  }
+  return hit;
+}
+/** While the person reads the first screen, work out the two heavy ones they are most likely to open next. */
+function warm(s: State): void {
+  const run = () => {
+    if (state !== s) return;
+    if (s.a.longRun) void cached<LenderResult>(s, { kind: 'lender', loan: s.loan, bandK: s.a.bandK, credit: creditSettings() }).catch(() => undefined);
+    void cached<LoanAssessment>(s, { kind: 'assess', loan: s.loan, bandK: s.a.bandK, debtCoverFloor: coverFloor() }).catch(() => undefined);
+  };
+  const idle = (window as unknown as { requestIdleCallback?: (f: () => void, o?: { timeout: number }) => void }).requestIdleCallback;
+  window.setTimeout(() => (idle ? idle(run, { timeout: 5000 }) : run()), 1200);
+}
+
 // ---------- state
-interface State { data: CustomerData; a: Analysis; review: LoadResult['review']; loan: LoanScenario; assessed: LoanAssessment | null }
+interface State { data: CustomerData; a: Analysis; review: LoadResult['review']; loan: LoanScenario; assessed: LoanAssessment | null; cache?: Map<string, Promise<unknown>> }
 let state: State | null = null;
 let tab = 'stand';
 
@@ -229,7 +298,7 @@ const hooks: Hooks = {
   open(id) {
     const sel = $('#business') as HTMLSelectElement;
     sel.value = id;
-    history.replaceState(null, '', `?b=${id}`);
+    history.replaceState(null, '', urlFor(id));
     tab = 'stand';
     stale = false;
     setKind(id);
@@ -299,6 +368,7 @@ async function analyseAndShow(id: string, asOfWanted?: string): Promise<void> {
     ? { ...a.loanTemplate, amount: a.nexaSizingCheck.amount, tenorMonths: a.nexaSizingCheck.tenorMonths }
     : { ...a.loanTemplate, amount: Math.max(50_000, Math.round((a.safeLoan?.amount || 100_000) / 10_000) * 10_000) };
   state = { data, a, review: r.review, loan, assessed: null };
+  warm(state);
   const asofEl = $('#asof');
   asofEl.classList.remove('swap'); void asofEl.offsetWidth; asofEl.classList.add('swap');
   asofEl.textContent = [a.industryLine, a.city, `figures to ${day(asOf)} ${asOf.slice(0, 4)}`].filter((x) => x && x !== 'Other').join(' · ');
@@ -316,13 +386,14 @@ function fill(el: HTMLElement, html: string): void {
   hideTip();
   el.innerHTML = html;
   wrapTables(el);
+  if (NEW_UI) { shortenLeads(el); tidy(el); stage(el); }
   enter(el);
 }
 
 /** Let the headline figures settle into place: each number counts up from just below its value. Text is rebuilt with the same format, then restored exactly. */
 function settleNumbers(el: HTMLElement): void {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  el.querySelectorAll<HTMLElement>('.kpi .value').forEach((v) => {
+  el.querySelectorAll<HTMLElement>(NEW_UI ? '.kpi .value, .g-borrow .big, .gs .fig, .g-help .v, .dl b, .odds b' : '.kpi .value').forEach((v) => {
     const walker = document.createTreeWalker(v, NodeFilter.SHOW_TEXT);
     let node: Text | null = null;
     for (let n = walker.nextNode(); n; n = walker.nextNode()) if (/\d/.test(n.nodeValue ?? '') && !/^\s*SAR\s*$/.test(n.nodeValue ?? '')) { node = n as Text; break; }
@@ -343,6 +414,33 @@ function settleNumbers(el: HTMLElement): void {
   });
 }
 
+/** Fill each chart placeholder at its real width, and again if that width changes (window resized, phone turned). */
+function paintChart(el: HTMLElement, width: number): void {
+  const w = Math.round(width);
+  const base = Number(el.dataset.h) || 0;
+  // a chart in a card that has room to grow is drawn to the room it has (draft design only)
+  const h = el.classList.contains('fill') ? Math.max(base, Math.round(el.clientHeight)) : base;
+  const key = `${w}x${h}`;
+  if (w < 120 || el.dataset.w === key) return;
+  const draw = chartFns.get(Number(el.dataset.cid));
+  if (!draw) return;
+  const again = el.dataset.w !== undefined;
+  el.dataset.w = key;
+  el.innerHTML = draw(w, h);
+  if (NEW_UI) drawIn(el);
+  if (again) (el.firstElementChild as SVGElement | null)?.style.setProperty('animation', 'none');
+}
+function watchCharts(): void {
+  const sizes = new ResizeObserver((entries) => { for (const e of entries) paintChart(e.target as HTMLElement, e.contentRect.width); });
+  const scan = () => document.querySelectorAll<HTMLElement>('#main .chart:not([data-seen])').forEach((el) => {
+    el.dataset.seen = '1';
+    paintChart(el, el.clientWidth);
+    sizes.observe(el);
+  });
+  new MutationObserver(scan).observe($('#main'), { childList: true, subtree: true });
+  scan();
+}
+
 /** Play the short fade-in on a view that has just been put on the page (skipped for people who ask for less motion, in CSS). */
 function enter(el: HTMLElement): void {
   el.classList.remove('enter');
@@ -354,24 +452,48 @@ function enter(el: HTMLElement): void {
 function go(to: string): void {
   tab = to;
   if (to !== 'manage' && (!state || stale)) { void load(($('#business') as HTMLSelectElement).value); window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
-  render();
-  window.scrollTo({ top: 0, behavior: 'smooth' });
+  leaveThen(render);
+}
+
+/** The chosen tab answers at once, the old screen blurs away, and only then does the new one arrive. */
+let leaving = 0;
+function leaveThen(show: () => void): void {
+  const main = $('#main');
+  const mine = ++leaving;
+  document.querySelectorAll<HTMLButtonElement>('.tabwrap button').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
+  moveThumb();
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches || !main.firstElementChild) { show(); window.scrollTo({ top: 0 }); return; }
+  main.classList.add('leaving');
+  window.setTimeout(() => {
+    if (mine !== leaving) return; // a newer choice has taken over
+    window.scrollTo({ top: 0 });
+    show();
+    requestAnimationFrame(() => main.classList.remove('leaving'));
+  }, 190);
 }
 
 /** Glide the white selector under the chosen tab. The first placement is instant; after that it moves with a soft spring. */
 function moveThumb(): void {
+  document.querySelectorAll<HTMLElement>('.tabs').forEach((bar) => {
+    const thumb = bar.querySelector<HTMLElement>('.thumb')!;
+    const on = bar.querySelector<HTMLElement>('button.on');
+    thumb.style.opacity = on ? '' : '0'; // the other group of tabs has nothing chosen
+    if (!on) return;
+    thumb.style.width = `${on.offsetWidth}px`;
+    thumb.style.transform = `translateX(${on.offsetLeft}px)`;
+    on.scrollIntoView({ block: 'nearest', inline: 'center' });
+    requestAnimationFrame(() => { thumb.classList.add('ready'); fadeTabEdges(); });
+  });
+}
+/** When the tabs scroll sideways (phones), soften the edge that has more tabs hidden behind it. */
+function fadeTabEdges(): void {
   const bar = $('#tabs');
-  const thumb = bar.querySelector<HTMLElement>('.thumb')!;
-  const on = bar.querySelector<HTMLElement>('button.on');
-  if (!on) return;
-  thumb.style.width = `${on.offsetWidth}px`;
-  thumb.style.transform = `translateX(${on.offsetLeft}px)`;
-  on.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  requestAnimationFrame(() => thumb.classList.add('ready'));
+  bar.classList.toggle('fade-l', bar.scrollLeft > 4);
+  bar.classList.toggle('fade-r', bar.scrollLeft + bar.clientWidth < bar.scrollWidth - 4);
 }
 
 function render(): void {
-  document.querySelectorAll<HTMLButtonElement>('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
+  document.querySelectorAll<HTMLButtonElement>('.tabwrap button').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
   moveThumb();
   if (tab === 'manage') { void renderManage($('#main'), hooks).then(() => { wrapTables($('#main')); enter($('#main')); }); return; }
   if (!state) return;
@@ -439,9 +561,7 @@ function viewStand(): string {
   const { a } = state!;
   const p = a.position;
   const held = p.months.filter((r) => r.held).slice(-12);
-  const tone = (s: 'good' | 'watch' | 'concern') => s;
   const sig = (id: string) => p.signals.find((s) => s.id === id)?.status ?? '';
-  const dq = p.dataQuality;
   const av = p.average;
   const months = `${held.length} full month${held.length === 1 ? '' : 's'}`;
   const src = {
@@ -459,18 +579,25 @@ function viewStand(): string {
   } satisfies Record<string, Src>;
   return `
   <h2>Where ${esc(a.name)} stands today</h2>
-  ${briefHtml(a)}
+  ${NEW_UI ? (glanceTop(a, briefHtml(a), sureNew(a, (pl) => a.brief.points.filter((x) => x.place === pl))) ?? briefHtml(a)) : briefHtml(a)}
   <p class="lead">The detail behind it, read from the bank statements, VAT returns and credit report held in Nexa. Averages are over the last full months held; a month with no statement is left out, never counted as zero.</p>
   <div class="grid kpis">
-    ${kpi('Cash in the bank now', sar(p.cash), p.overdraftLimit ? `overdraft limit ${sar(p.overdraftLimit)}` : 'no overdraft', p.cash < 0 ? 'concern' : '', src.cash)}
-    ${kpi('Money in a month', sar(p.average.moneyIn), `trend ${pct(p.trend.change)} · ${esc(p.trend.basis)}`, sig('trend'), src.moneyIn)}
-    ${kpi('Cash margin from trading', pct(p.margins.operating), `after suppliers and running costs`, sig('margin'), src.margin)}
-    ${kpi('Left after debt and drawings', sar(p.average.freeCash), `a month · ${pct(p.margins.afterDrawings)} of money in`, p.average.freeCash < 0 ? 'concern' : '', src.free)}
-    ${kpi('Cash cushion', p.bufferWeeks === null ? '–' : `${p.bufferWeeks.toFixed(1)} weeks`, `of normal outgoings (${sar(p.weeklyOutgoings)} a week)`, sig('buffer'), src.cushion)}
-    ${kpi('Debt cover', times(p.debt.cover), p.debt.serviceMonthly ? `${sar(p.debt.serviceMonthly)} a month to lenders` : 'no loan payments', sig('cover'), src.cover)}
+    ${kpi('Cash in the bank now', sar(p.cash), p.overdraftLimit ? `overdraft limit ${sar(p.overdraftLimit)}` : 'no overdraft', p.cash < 0 ? 'concern' : '', src.cash, spark((a.forecast?.history ?? []).slice(-12).map((h) => h.balance), p.cash < 0 ? 'concern' : 'good'))}
+    ${kpi('Money in a month', sar(p.average.moneyIn), `trend ${pct(p.trend.change)} · ${esc(p.trend.basis)}`, sig('trend'), src.moneyIn, spark(held.map((r) => r.inflow), (sig('trend') || 'good') as 'good'))}
+    ${kpi('Cash margin from trading', pct(p.margins.operating), `after suppliers and running costs`, sig('margin'), src.margin, spark(held.map((r) => (r.inflow ? r.surplusBeforeDebt / r.inflow : 0)), (sig('margin') || 'good') as 'good'))}
+    ${kpi('Left after debt and drawings', sar(p.average.freeCash), `a month · ${pct(p.margins.afterDrawings)} of money in`, p.average.freeCash < 0 ? 'concern' : '', src.free, spark(held.map((r) => r.freeCash), p.average.freeCash < 0 ? 'concern' : 'good'))}
+    ${kpi('Cash cushion', p.bufferWeeks === null ? '–' : `${p.bufferWeeks.toFixed(1)} weeks`, `of normal outgoings (${sar(p.weeklyOutgoings)} a week)`, sig('buffer'), src.cushion, cushionMeter(p.bufferWeeks, sig('buffer') as 'good' | 'watch' | 'concern'))}
+    ${kpi('Debt cover', times(p.debt.cover), p.debt.serviceMonthly ? `${sar(p.debt.serviceMonthly)} a month to lenders` : 'no loan payments', sig('cover'), src.cover, coverMeter(p.debt.cover, coverFloor(), sig('cover') as 'good' | 'watch' | 'concern'))}
   </div>
   ${nowAndExpected(a)}
-  <div class="grid two">
+  ${NEW_UI ? standRows(a, held) : standRowsClassic(a, held)}`;
+}
+
+/** The lower half of "Where you stand", as the classic design draws it. */
+function standRowsClassic(a: Analysis, held: Analysis['position']['months']): string {
+  const p = a.position, dq = p.dataQuality;
+  const tone = (s: 'good' | 'watch' | 'concern') => s;
+  return `<div class="grid two">
     <div class="card">
       <h3>The last 12 months</h3>
       ${barChart(held.map((r) => formatMonth(r.month)), [
@@ -502,8 +629,48 @@ function viewStand(): string {
   </div>`;
 }
 
+/** The same content for the new design: rows that line up, the split of each SAR 100 beside the seasons, and the data checks as one wide card. */
+function standRows(a: Analysis, held: Analysis['position']['months']): string {
+  const p = a.position, dq = p.dataQuality, ic = a.audit.inputCheck;
+  const problems = ic.problems.map((x) => `<li>${esc(x.message)} (${num(x.count)}${x.amount ? `, SAR ${num(x.amount)}` : ''})</li>`).join('');
+  return `<div class="grid two">
+    <div class="card">
+      <h3>The last 12 months</h3>
+      ${barChart(held.map((r) => formatMonth(r.month)), [
+        { values: held.map((r) => r.inflow), color: '#b9c9ef', name: 'Money in' },
+        { values: held.map((r) => r.surplusBeforeDebt), color: 'var(--accent)', name: 'Cash from trading' },
+        { values: held.map((r) => r.freeCash), color: 'var(--good)', name: 'Left after debt and drawings' },
+      ], 260)}
+      ${legend([['#b9c9ef', 'Money in'], ['var(--accent)', 'Cash from trading'], ['var(--good)', 'Left after debt and drawings']])}
+    </div>
+    <div class="card">${signalsNew(p.signals)}</div>
+  </div>
+  <div class="grid half">
+    <div class="card">
+      <h3>Seasons the business feels</h3>
+      <table><tr><th>Period</th><th>Sales vs normal</th><th>From own history</th></tr>
+      ${p.seasonality.map((s) => `<tr><td>${esc(s.event.replace(/-/g, ' '))}</td><td>${pct(s.factor - 1, 0)}</td><td>${s.own === null ? 'industry pattern' : `${pct(s.own - 1, 0)} over ${s.daysSeen} days`}</td></tr>`).join('')}</table>
+    </div>
+    <div class="card"><h3>Where each SAR 100 that comes in goes</h3>${split(p, true)}</div>
+  </div>
+  <div class="grid one"><div class="card">
+    <h3>How sure the figures are — grade ${dq.grade}</h3>
+    <div class="duo">
+      <div>
+        <ul class="small">${dq.reasons.map((r) => `<li>${esc(r)}</li>`).join('') || '<li>Every month held in full, on the account the business trades through.</li>'}</ul>
+        ${dq.bandWidening > 1 ? `<p class="small">Forecast ranges are drawn ${Math.round((dq.bandWidening - 1) * 100)}% wider because of this.</p>` : ''}
+      </div>
+      <div>
+        <div class="checks"><span>Input checks</span><b>${num(ic.linesUsed)} of ${num(ic.linesIn)} lines used</b></div>
+        <div class="usedbar"><span style="width:${Math.min(100, (ic.linesUsed / Math.max(1, ic.linesIn)) * 100).toFixed(1)}%"></span></div>
+        <ul class="small">${problems || '<li>No problems found.</li>'}</ul>
+      </div>
+    </div>
+  </div></div>`;
+}
+
 /** Where each SAR 100 that comes in goes: one bar split by use, each part explaining itself. */
-function split(p: Analysis['position']): string {
+function split(p: Analysis['position'], bare = false): string {
   const av = p.average;
   if (!(av.moneyIn > 0)) return '';
   const parts = [
@@ -514,8 +681,8 @@ function split(p: Analysis['position']): string {
   const tipOf = (name: string, v: number) => pointTip(name, [['A month on average', sar(v)], ['Out of every SAR 100 in', `SAR ${per100(v).toFixed(1)}`], ['Months averaged', String(p.months.filter((r) => r.held).slice(-12).length)]]);
   const shown = parts.filter(([, v]) => v > 0);
   const total = shown.reduce((t, [, v]) => t + v, 0);
-  return `<div class="split">
-    <div class="split-h">Where each SAR 100 that comes in goes</div>
+  return `<div class="split${bare ? ' bare' : ''}">
+    ${bare ? '' : '<div class="split-h">Where each SAR 100 that comes in goes</div>'}
     <div class="split-bar">${shown.map(([n, v, c]) => `<span${tipOf(n, v)} tabindex="0" style="width:${(100 * v / total).toFixed(2)}%;background:${c}"></span>`).join('')}</div>
     <div class="split-keys">${parts.map(([n, v, c]) => `<span class="key"${tipOf(n, v)} tabindex="0"><i style="background:${v < 0 ? 'var(--concern)' : c}"></i>${esc(n)}<b class="${v < 0 ? 'concern' : ''}">${per100(v).toFixed(1)}</b></span>`).join('')}</div>
   </div>`;
@@ -542,12 +709,15 @@ function nowAndExpected(a: Analysis): string {
       <tr><td>Cash at the end</td><td>${num(e.balance.actual)}</td><td>${num(e.balance.p50)}</td><td class="rng">${num(e.balance.p10)} – ${num(e.balance.p90)}</td><td>${ordinal(Math.round(e.balance.percentile * 100))} pct</td></tr></table>
     <p class="small">Tested: when sales fell 25% for good, this check noticed in about a week; the usual month-end checks took 4 to 7 weeks.</p>`
     : '<h3>Last two weeks against forecast</h3><p class="small">Not enough history before two weeks ago to check.</p>';
+  if (NEW_UI && !n) return `<div class="grid half"><div class="card">${ae}</div></div>`;
   return `<div class="grid half" style="margin-bottom:14px"><div class="card">${nc}</div><div class="card">${ae}</div></div>`;
 }
 
 function survivalChart(labels: string[], survival: number[]): string {
+  if (NEW_UI && Math.min(...survival) >= 0.995) return calm('Clear of trouble in every month', survival.map((s, i) => ({ label: labels[i]!, tip: chance(s), tone: 'good' as const })));
   const pctv = survival.map((s) => s * 100);
-  return bandChart({ labels, p10: pctv, p50: pctv, p90: pctv }, { height: 170, rules: [{ value: 90, label: '90% safe', tone: 'safety' }],
+  const floor = Math.max(0, Math.floor((Math.min(...pctv, 90) - 8) / 5) * 5);
+  return bandChart({ labels, p10: pctv, p50: pctv, p90: pctv }, { height: 170, domain: [floor, 100], ticks: Math.min(5, (100 - floor) / 5), unit: '%', rules: [{ value: 90, label: '90% safe', tone: 'safety' }],
     tip: (i) => [['Futures still clear of trouble', chance(survival[i]!)]] });
 }
 
@@ -581,7 +751,7 @@ function viewStress(): string {
       'when cash from trading no longer pays the lenders', b.salesFallToCoverOne !== null && b.salesFallToCoverOne < 0.15 ? 'concern' : 'good', src.cover)}
   </div>
   <div class="card scroll cmp">
-    <table>
+    ${NEW_UI ? '<h3>What each bad thing does</h3>' : ''}<table>
       <tr><th>What happens</th><th>Chance of trouble, 13 weeks</th><th>Lowest cash, 13 weeks (cautious)</th><th>Chance of trouble, 12 months</th><th>Cash in 12 months (likely)</th><th>Weakest debt cover</th></tr>
       ${s.scenarios.map((x) => `<tr><td style="white-space:normal">${esc(x.name)}</td>
         ${cell(x.probTrouble13, base.probTrouble13, 'low', chance)}${cell(x.lowestCash13P10, base.lowestCash13P10, 'high', num)}
@@ -680,7 +850,7 @@ function wireLender(): void {
   bookFile ??= fetch('precomputed/book.json').then((r) => (r.ok ? (r.json() as Promise<BookFile>) : null)).catch(() => null);
   void bookFile.then((b) => { const el = document.querySelector('#book-out'); if (b && el && state === s && tab === 'lender') fill(el as HTMLElement, bookHtml(b)); });
   const credit = creditSettings();
-  void compute<LenderResult>({ kind: 'lender', loan: s.loan, bandK: s.a.bandK, credit }).then(({ cv, ms, why }) => {
+  void cached<LenderResult>(s, { kind: 'lender', loan: s.loan, bandK: s.a.bandK, credit }).then(({ cv, ms, why }) => {
     if (state !== s || tab !== 'lender') return; // the person has moved on
     const el = document.querySelector('#lender-out');
     if (el) fill(el as HTMLElement, reasonsCard(why, 'Why this loan\'s chance of default is what it is') + lenderResult(cv, ms) + forNexaCard(cv));
@@ -743,6 +913,7 @@ function reasonsCard(e: Explanation | null, title: string): string {
 function lenderResult(c: CreditView, ms: MatchedSchedule | null): string {
   const p = c.pricing, k = c.capital;
   const cum = c.pdTerm.map((x) => x.cumulative * 100);
+  const pdTop = Math.max(1, Math.ceil(Math.max(...cum) * 1.25));
   const offered = p.offeredRate;
   const sim = SRC.sim(800);
   const src = {
@@ -764,7 +935,7 @@ function lenderResult(c: CreditView, ms: MatchedSchedule | null): string {
   <div class="grid two">
     <div class="card">
       <h3>Chance of having defaulted by each month (%)</h3>
-      ${bandChart({ labels: c.pdTerm.map((x) => `Month ${x.month}`), p10: cum, p50: cum, p90: cum }, { height: 220, tip: (i) => [['Defaulted by this month', chance(c.pdTerm[i]!.cumulative)]] })}
+      ${NEW_UI && Math.max(...cum) < 0.5 ? calm('Under 1% in every month', c.pdTerm.map((x) => ({ label: `Month ${x.month}`, tip: chance(x.cumulative), tone: 'good' as const }))) : bandChart({ labels: c.pdTerm.map((x) => `Month ${x.month}`), p10: cum, p50: cum, p90: cum }, { height: 220, domain: [0, pdTop], ticks: pdTop === 1 ? 2 : Math.min(pdTop, 5), unit: '%', tip: (i) => [['Defaulted by this month', chance(c.pdTerm[i]!.cumulative)]] })}
       <p class="small">${esc(c.stageReason)}</p>
     </div>
     <div class="card">
@@ -858,8 +1029,8 @@ function viewWeeks(): string {
         <tr><td>Other spending</td><td>−${num(f.breakdown.other)}</td></tr>
       </table>
       <h3 style="margin-top:14px">Larger payments already known</h3>
-      <table><tr><th>Date</th><th>What</th><th>Amount</th></tr>
-      ${big.map((p) => `<tr><td>${day(p.date)}</td><td style="text-align:left;white-space:normal">${esc(p.what)}</td><td>${num(p.amount)}</td></tr>`).join('') || '<tr><td colspan="3">None large</td></tr>'}</table>
+      <table><tr><th>Date</th><th class="l">What</th><th>Amount</th></tr>
+      ${big.map((p) => `<tr><td>${day(p.date)}</td><td class="l">${esc(p.what)}</td><td>${num(p.amount)}</td></tr>`).join('') || '<tr><td colspan="3">None large</td></tr>'}</table>
       ${f.vat.length ? `<h3 style="margin-top:14px">VAT coming due</h3><table><tr><th>Period to</th><th>Due</th><th>Likely</th><th>Range</th></tr>
       ${f.vat.map((v) => `<tr><td>${day(v.periodEnd)}</td><td>${day(v.due)}</td><td>${num(v.p50)}</td><td>${num(v.p10)}–${num(v.p90)}${v.filed ? '' : ' (period still open)'}</td></tr>`).join('')}</table>` : ''}
     </div>
@@ -886,8 +1057,9 @@ function viewLoan(): string {
       <label>Months to reach that<input id="l-ramp" type="number" step="1" min="0" value="${loan.rampMonths}"></label>
       <label>Extra running costs a month<input id="l-costs" type="number" step="1000" min="0" value="${loan.extraMonthlyCosts}"></label>
     </div>
-    <p class="small" style="margin:10px 0 0">Largest loan that still leaves room: <b>${sar(a.safeLoan?.amount)}</b>${a.safeLoan && a.safeLoan.amount > 0 ? ` at ${sar(a.safeLoan.instalment)} a month (held back by ${esc(a.safeLoan.limitedBy)})` : a.safeLoan ? ` — held back by ${esc(a.safeLoan.limitedBy)}` : ''}. Never more than ${sar(a.safeLoan?.turnoverCap)} (the bank's turnover cap: ${pct(Number(a.audit.assumptions.turnoverCapShare), 0)} of a year's money in${a.settingsSource.find((x) => x.setting.startsWith('Turnover cap'))?.from === 'Nexa' ? ', from Nexa' : ', a stand-in until set in Nexa'}).${a.nexaSizingCheck ? ` ${esc(a.nexaSizingCheck.note)}` : ''}
-    <button class="btn ghost" id="l-safe" style="margin-left:8px">Try the largest safe loan</button> <button class="btn" id="l-run">Run</button></p>
+    ${NEW_UI ? safeLoanNote(a) : `<p class="small formnote">Largest loan that still leaves room: <b>${sar(a.safeLoan?.amount)}</b>${a.safeLoan && a.safeLoan.amount > 0 ? ` at ${sar(a.safeLoan.instalment)} a month (held back by ${esc(a.safeLoan.limitedBy)})` : a.safeLoan ? ` — held back by ${esc(a.safeLoan.limitedBy)}` : ''}. Never more than ${sar(a.safeLoan?.turnoverCap)} (the bank's turnover cap: ${pct(Number(a.audit.assumptions.turnoverCapShare), 0)} of a year's money in${a.settingsSource.find((x) => x.setting.startsWith('Turnover cap'))?.from === 'Nexa' ? ', from Nexa' : ', a stand-in until set in Nexa'}).${a.nexaSizingCheck ? ` ${esc(a.nexaSizingCheck.note)}` : ''}
+    </p>`}
+    <div class="actions"><button class="btn ghost" id="l-safe">Try the largest safe loan</button><button class="btn" id="l-run">Run</button></div>
   </div>
   ${shapeCard()}
   <div id="loan-out"><p class="busy">Running the loan…</p></div>`;
@@ -916,6 +1088,16 @@ function shapeCard(): string {
   </div>`;
 }
 
+/** The "largest safe loan" line in the draft design: the figure, what holds it back, and the cap's small print behind an "i". */
+function safeLoanNote(a: Analysis): string {
+  const sl = a.safeLoan;
+  if (!sl) return '';
+  const capFrom = a.settingsSource.find((x) => x.setting.startsWith('Turnover cap'))?.from === 'Nexa' ? 'from Nexa' : 'a stand-in until set in Nexa';
+  const cap = `Never more than ${sar(sl.turnoverCap)}: the bank's turnover cap, ${pct(Number(a.audit.assumptions.turnoverCapShare), 0)} of a year's money in (${capFrom}).${a.nexaSizingCheck ? ` ${a.nexaSizingCheck.note}` : ''}`;
+  return `<div class="safeline"><span class="lab">Largest safe loan</span><b>${sar(sl.amount)}</b>
+    ${sl.amount > 0 ? `<span class="pillg">${sar(sl.instalment)} a month</span>` : ''}<span class="pillg">held back by ${esc(sl.limitedBy)}</span>${infoDot('Loan size limit', cap)}</div>`;
+}
+
 function readLoan(): LoanScenario {
   const v = (id: string) => Number(($(`#${id}`) as HTMLInputElement).value);
   const s = state!;
@@ -939,7 +1121,7 @@ function wireLoan(): void {
     s.loan = readLoan();
     $('#loan-out').innerHTML = '<p class="busy">Running the loan…</p>';
     const mine = ++loanRun;
-    void compute<LoanAssessment>({ kind: 'assess', loan: s.loan, bandK: s.a.bandK, debtCoverFloor: coverFloor() }).then((r) => {
+    void cached<LoanAssessment>(s, { kind: 'assess', loan: s.loan, bandK: s.a.bandK, debtCoverFloor: coverFloor() }).then((r) => {
       if (mine !== loanRun || state !== s || tab !== 'loan') return; // a newer run (or another screen) has taken over
       s.assessed = r;
       fill($('#loan-out'), loanResult(r));
@@ -1080,7 +1262,7 @@ function viewLong(): string {
     </div>
     <div class="card">
       <h3>Net cash margin by month (most likely)</h3>
-      ${barChart(ms.map((m) => formatMonth(m.month)), [{ values: ms.map((m) => m.netMarginP50 * 100), color: 'var(--accent)', name: 'Net cash margin' }], 200, (v) => `${v.toFixed(1)}%`)}
+      ${barChart(ms.map((m) => formatMonth(m.month)), [{ values: ms.map((m) => m.netMarginP50 * 100), color: 'var(--accent)', name: 'Net cash margin' }], 200, (v) => `${v.toFixed(1)}%`, '%')}
     </div>
   </div>`;
 }
@@ -1358,7 +1540,7 @@ function viewChange(): string {
   const p = a.plan!;
   const chip = (name: string, before: string, after: string, how: string) =>
     `<span class="chip"${pointTip(name, [['Today', before], ['With the change', after], ['Measured on', how]])}>${esc(name)}: ${before} → <b>${after}</b></span>`;
-  const eff = (e?: { cashIn12Months: number; lowestCash13: number; probTrouble13: number; safeLoan: number }, b?: typeof e) => !e || !b ? '' : `<div class="chips">
+  const eff = (e?: { cashIn12Months: number; lowestCash13: number; probTrouble13: number; safeLoan: number }, b?: typeof e) => !e || !b ? '' : NEW_UI ? deltas(e, b, chance) : `<div class="chips">
     ${chip('Cash in 12 months', sar(b.cashIn12Months), sar(e.cashIn12Months), 'the same futures, run again with the change')}
     ${chip('Lowest cash, 13 weeks', sar(b.lowestCash13), sar(e.lowestCash13), 'the middle future, day by day')}
     ${chip('Chance of trouble', chance(b.probTrouble13), chance(e.probTrouble13), 'share of futures in trouble within 13 weeks')}
@@ -1457,29 +1639,37 @@ function wireTips(): void {
   window.addEventListener('resize', hideTip);
 }
 
+/** The address for a business: the draft design flag, if it is on, rides along. */
+const urlFor = (id: string) => `?b=${id}${NEW_UI ? '&ui=new' : ''}`;
+
 // ---------- start
 async function start(): Promise<void> {
+  document.documentElement.dataset.ui = NEW_UI ? 'new' : 'classic';
   startWorker();
   mocks = (await (await fetch('data/index.json')).json()) as MockEntry[];
   const sel = $('#business') as HTMLSelectElement;
   let last: string | null = null;
   try { last = localStorage.getItem('bfm.last'); } catch { /* ignore */ }
-  const first = await buildPicker(new URLSearchParams(location.search).get('b') ?? last ?? mocks[0]!.id);
+  await styleReady;
+  const first = await buildPicker(new URLSearchParams(location.search).get('b')?.split('?')[0] ?? last ?? mocks[0]!.id);
   sel.addEventListener('change', () => {
-    history.replaceState(null, '', `?b=${sel.value}`);
+    history.replaceState(null, '', urlFor(sel.value));
     if (tab === 'manage') tab = 'stand';
     void load(sel.value);
   });
   ($('#asofDate') as HTMLInputElement).addEventListener('change', (e) => { const v = (e.target as HTMLInputElement).value; if (v) void load(sel.value, v); });
-  document.querySelectorAll<HTMLButtonElement>('#tabs button').forEach((b) => b.addEventListener('click', () => go(b.dataset.tab!)));
+  document.querySelectorAll<HTMLButtonElement>('.tabwrap button').forEach((b) => b.addEventListener('click', () => go(b.dataset.tab!)));
   document.addEventListener('click', (e) => {
     const m = (e.target as Element).closest?.('[data-manage]');
     if (m) { showManage({ v: 'detail', id: m.getAttribute('data-manage')! }); go('manage'); }
   });
   wireTips();
   wireRoutes();
+  watchCharts();
+  if (NEW_UI) watchLayout($('#main'), () => stage($('#main')));
   window.addEventListener('scroll', () => $('.bar').classList.toggle('lifted', window.scrollY > 4), { passive: true });
   moveThumb();
+  $('#tabs').addEventListener('scroll', fadeTabEdges, { passive: true });
   window.addEventListener('resize', moveThumb);
   void document.fonts?.ready.then(moveThumb);
   await load(first);

@@ -6,6 +6,7 @@
   <title>Nexa BFM — forward and backward</title>
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <link rel="stylesheet" href="web/app.css">
+  <link rel="stylesheet" href="web/polish.css">
 </head>
 <body>
   <div class="bar">
@@ -29,7 +30,10 @@
     <button data-tab="stress">Stress test</button>
     <button data-tab="lender">Lender's view</button>
     <button data-tab="change">What to change</button>
-    <button data-tab="manage" class="manage">Businesses</button>
+  </nav>
+  <nav class="tabs side" id="tabs-side" aria-label="Manage">
+    <span class="thumb" aria-hidden="true"></span>
+    <button data-tab="manage" class="manage"><svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17V8l7-4 7 4v9M7 17v-5h6v5"/></svg><span class="lbl">Businesses</span></button>
   </nav></div>
   </div>
   <main id="main"><div class="curtain" role="status" aria-live="polite"><div class="skel" aria-hidden="true"><i class="g gt"></i><i class="g gv"></i><div class="gr k"><i class="g"></i><i class="g"></i><i class="g"></i><i class="g"></i><i class="g"></i><i class="g"></i></div><div class="gr t"><i class="g"></i><i class="g"></i></div></div><div class="curtain-msg"><span class="dots"><i></i><i></i><i></i></span>Working out the numbers</div></div></main>
