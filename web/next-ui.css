@@ -321,29 +321,20 @@
 .find.open .find-more { grid-template-rows: 1fr; opacity: 1; }
 .find-more .fw { margin-top: 10px; } .find-more .fa { margin-bottom: 2px; }
 
-/* ===== transitions and touch feedback (draft design) ===== */
-/* moving between screens: the old one blurs away, the new one arrives (see leaveThen) */
-[data-ui=new] #main { transition: opacity .19s ease, filter .19s ease, transform .19s ease; }
-[data-ui=new] #main.leaving { opacity: 0; filter: blur(12px); transform: translateY(-8px) scale(.994); pointer-events: none; }
-/* every <details> opens like a drawer, not a jump */
-:root { interpolate-size: allow-keywords; }
-[data-ui=new] details::details-content { block-size: 0; overflow: clip; opacity: 0; transition: block-size .5s cubic-bezier(.2, .7, .2, 1), opacity .4s ease, content-visibility .5s allow-discrete; }
-[data-ui=new] details[open]::details-content { block-size: auto; opacity: 1; }
-[data-ui=new] main details > summary { cursor: pointer; color: var(--accent); font-weight: 500; list-style: none; border-radius: 6px; }
-[data-ui=new] main details > summary::-webkit-details-marker { display: none; }
-[data-ui=new] main details > summary::before { content: '›'; display: inline-block; margin-right: 8px; transition: transform .3s var(--spring); }
-[data-ui=new] main details[open] > summary::before { transform: rotate(90deg); }
-[data-ui=new] main details > summary:focus-visible { outline: 3px solid rgba(0, 122, 255, .35); outline-offset: 3px; }
-/* the path to ready: bars fill from the left */
-@keyframes fill-from-left { from { width: 0; } }
-[data-ui=new] .rb .seg { animation: fill-from-left .9s cubic-bezier(.2, .7, .2, 1) .3s backwards; }
-[data-ui=new] .rb .seg.step, [data-ui=new] .rb .seg.season { animation-delay: .55s; }
-[data-ui=new] .rung, [data-ui=new] .find { transition: background .2s ease; }
-[data-ui=new] .rung:hover .seg { filter: brightness(1.06) saturate(1.08); }
-[data-ui=new] .btn:active, [data-ui=new] main button:active { transform: scale(.97); }
-[data-ui=new] .btn, [data-ui=new] main button { transition: transform .2s var(--spring), background .2s ease, box-shadow .2s ease, color .2s ease, opacity .2s ease; }
-/* paired cards share one height, so every row has a clean top and bottom edge */
-[data-ui=new] .two, [data-ui=new] .half { align-items: stretch; }
+/* ===== route cards (draft design) ===== */
 /* route cards: the footer sits on a hairline at the bottom edge, so a card with one change still reads as a finished card */
 [data-ui=new] .route .rf { border-top: 1px solid var(--line2); padding-top: 10px; }
-@media (prefers-reduced-motion: reduce) { [data-ui=new] #main.leaving { filter: none; transform: none; } [data-ui=new] .rb .seg { animation: none; } }
+
+/* ===== the type scale and form finish of the draft (kept off the main version) ===== */
+[data-ui=new] .kpi .label, [data-ui=new] .split-h, [data-ui=new] .tl-cap { font-size: 13px; }
+[data-ui=new] #tip, [data-ui=new] #tip .tip-in td { font-size: 13px; }
+[data-ui=new] #tip .tip-from, [data-ui=new] .tl-when { font-size: 12px; }
+[data-ui=new] .pill { font-size: 12px; }
+[data-ui=new] code { font-size: 13px; }
+[data-ui=new] svg text { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, system-ui, "Segoe UI", Roboto, sans-serif; }
+[data-ui=new] .split-keys { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 2px 22px; }
+[data-ui=new] .split-keys .key { font-size: 13px; }
+[data-ui=new] .two { align-items: stretch; }
+[data-ui=new] .form { grid-template-columns: repeat(auto-fit, minmax(176px, 1fr)); }
+[data-ui=new] .form label { justify-content: flex-end; }
+[data-ui=new] .verdict { padding: 20px 22px; }
