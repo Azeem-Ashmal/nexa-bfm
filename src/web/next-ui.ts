@@ -199,7 +199,7 @@ export function sureNew(a: Analysis, at: (place: string) => Analysis['brief']['p
       <span class="cnt">${dq.monthsHeld} of ${last12.length} months${missing > 0 ? ` · ${missing} missing` : ''}</span>
       ${good ? infoDot('How sure', 'A full year of statements from the main account: nothing is holding the picture back.') : ''}
     </div>
-    ${good ? '' : `<ul class="sure-items">${gaps.map((x) => `<li><span class="light ${x.tone ?? 'watch'}"></span><span>${esc(x.text)}</span></li>`).join('')}</ul>`}
+    ${good ? '' : `<ul class="sure-items">${gaps.map((x) => `<li><span class="light ${x.tone ?? 'watch'}" aria-hidden="true"></span><span>${esc(x.text)}</span></li>`).join('')}</ul>`}
   </section>`;
 }
 
@@ -361,7 +361,7 @@ export function spark(values: number[], tone: Tone = 'good', label = ''): string
 export function calm(headline: string, cells: { label: string; tip: string; tone: Tone }[]): string {
   const first = cells[0]?.label ?? '', last = cells[cells.length - 1]?.label ?? '';
   return `<div class="calm"><div class="big">${esc(headline)}</div>
-    <ol class="cells" aria-hidden="true">${cells.map((c, n) => `<li style="--n:${n}" class="${c.tone}"${pointTip(c.label, [['Chance', c.tip]])} tabindex="0"><i></i></li>`).join('')}</ol>
+    <ol class="cells">${cells.map((c, n) => `<li style="--n:${n}" class="${c.tone}"${pointTip(c.label, [['Chance', c.tip]])} tabindex="0"><i></i></li>`).join('')}</ol>
     <div class="ends"><span>${esc(first)}</span><span>${esc(last)}</span></div></div>`;
 }
 

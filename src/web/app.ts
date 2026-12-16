@@ -268,6 +268,8 @@ function setKind(id: string): void {
 }
 
 const wrapTables = (el: HTMLElement): void => {
+  // a column heading with no words still needs a name for people using a screen reader
+  el.querySelectorAll('th:empty').forEach((th) => { (th as HTMLElement).style.position = 'relative'; th.innerHTML = '<span class="sr">Item</span>'; });
   el.querySelectorAll('table').forEach((t) => {
     if (t.closest('.scroll, .tip-in')) return;
     const box = document.createElement('div');
@@ -427,6 +429,7 @@ function paintChart(el: HTMLElement, width: number): void {
   const again = el.dataset.w !== undefined;
   el.dataset.w = key;
   el.innerHTML = draw(w, h);
+  el.firstElementChild?.setAttribute('aria-label', el.closest('.card')?.querySelector('h3')?.textContent?.trim() || 'Chart');
   if (NEW_UI) drawIn(el);
   if (again) (el.firstElementChild as SVGElement | null)?.style.setProperty('animation', 'none');
 }
@@ -540,8 +543,8 @@ function briefHtml(a: Analysis): string {
   const missing = last12.length - dq.monthsHeld;
   const caption = `${dq.monthsHeld} month${dq.monthsHeld === 1 ? '' : 's'} of statements held${missing > 0 ? ` · dashed: ${missing} missing` : ''}`;
   const items = gaps.length
-    ? gaps.map((x) => `<li><span class="light ${x.tone ?? 'watch'}" aria-label="${x.tone === 'concern' ? 'Holds it back most' : 'Worth fixing'}"></span><span>${pointHtml(x)}</span></li>`).join('')
-    : `<li><span class="light good" aria-label="Fine"></span><span>A full year of statements from the main account: nothing is holding the picture back.</span></li>`;
+    ? gaps.map((x) => `<li><span class="light ${x.tone ?? 'watch'}" role="img" aria-label="${x.tone === 'concern' ? 'Holds it back most' : 'Worth fixing'}"></span><span>${pointHtml(x)}</span></li>`).join('')
+    : `<li><span class="light good" role="img" aria-label="Fine"></span><span>A full year of statements from the main account: nothing is holding the picture back.</span></li>`;
 
   return `
   <div class="verdict ${tone} tl-head">${esc(b.headline)}</div>
@@ -1107,8 +1110,8 @@ function readLoan(): LoanScenario {
     ...s.loan,
     // a shaped schedule (grace, seasons) holds only for the amount and term it was made for
     instalments: s.loan.instalments && s.loan.amount === amount && s.loan.tenorMonths === tenorMonths ? s.loan.instalments : undefined,
-    amount, tenorMonths, annualRate: v('l-rate') / 100,
-    rateType: ($('#l-type') as HTMLSelectElement).value as 'flat' | 'reducing', feePct: v('l-fee') / 100, use,
+    amount, tenorMonths, annualRate: Math.max(0, v('l-rate')) / 100,
+    rateType: ($('#l-type') as HTMLSelectElement).value as 'flat' | 'reducing', feePct: Math.max(0, v('l-fee')) / 100, use,
     salesUpliftPct: v('l-uplift') / 100, rampMonths: Math.max(0, Math.round(v('l-ramp'))), extraMonthlyCosts: Math.max(0, v('l-costs')),
     refinanceLenders: use === 'refinance' ? [...new Set(s.data.bureau.filter((b) => b.status === 'Active').map((b) => b.lender))] : [],
   };
@@ -1119,13 +1122,15 @@ function wireLoan(): void {
   const run = () => {
     const s = state!;
     s.loan = readLoan();
-    $('#loan-out').innerHTML = '<p class="busy">Running the loan…</p>';
     const mine = ++loanRun;
+    // a loan of nothing is not a loan: say so, rather than calling it affordable
+    if (!(s.loan.amount > 0)) { s.assessed = null; $('#loan-out').innerHTML = '<div class="card"><p class="concern" style="margin:0">Enter the amount of the loan to see what it would do.</p></div>'; return; }
+    $('#loan-out').innerHTML = '<p class="busy">Running the loan…</p>';
     void cached<LoanAssessment>(s, { kind: 'assess', loan: s.loan, bandK: s.a.bandK, debtCoverFloor: coverFloor() }).then((r) => {
       if (mine !== loanRun || state !== s || tab !== 'loan') return; // a newer run (or another screen) has taken over
       s.assessed = r;
       fill($('#loan-out'), loanResult(r));
-    }).catch((e: Error) => { if (mine === loanRun) $('#loan-out').innerHTML = `<div class="card"><p class="concern" style="margin:0">${esc(e.message)}</p></div>`; });
+    }).catch((e: Error) => { const out = document.querySelector('#loan-out'); if (mine === loanRun && out && state === s) out.innerHTML = `<div class="card"><p class="concern" style="margin:0">${esc(e.message)}</p></div>`; });
   };
   document.querySelectorAll('#main .form input, #main .form select').forEach((el) => el.addEventListener('change', run));
   $('#l-run').addEventListener('click', run);
