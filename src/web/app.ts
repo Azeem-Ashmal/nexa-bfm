@@ -1512,7 +1512,7 @@ async function start(): Promise<void> {
   let last: string | null = null;
   try { last = localStorage.getItem('bfm.last'); } catch { /* ignore */ }
   await styleReady;
-  const first = await buildPicker(new URLSearchParams(location.search).get('b') ?? last ?? mocks[0]!.id);
+  const first = await buildPicker(new URLSearchParams(location.search).get('b')?.split('?')[0] ?? last ?? mocks[0]!.id);
   sel.addEventListener('change', () => {
     history.replaceState(null, '', urlFor(sel.value));
     if (tab === 'manage') tab = 'stand';

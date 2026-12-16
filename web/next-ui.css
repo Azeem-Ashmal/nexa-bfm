@@ -127,9 +127,11 @@
   .g-verdict { padding: 14px 16px; }
 }
 
-[data-ui=new] .kpis > .kpi { grid-row: span 4; grid-template-rows: subgrid; }
-[data-ui=new] .kpis > .kpi .note { grid-row: 3; }
-[data-ui=new] .kpis > .kpi .meter { grid-row: 4; align-self: start; width: 100%; }
+/* a figure card: label, figure and note on top; the trend line or gauge sits at the bottom edge, so every card in a row lines up */
+[data-ui=new] .kpis > .kpi { display: flex; flex-direction: column; }
+[data-ui=new] .kpis > .kpi .spark, [data-ui=new] .kpis > .kpi .meter { margin-top: auto; flex: none; width: 100%; }
+[data-ui=new] .kpis > .kpi .note { margin-bottom: 12px; }
+[data-ui=new] .kpis > .kpi > * { align-self: stretch; text-align: left; }
 .meter b.l { transform: none; margin-left: -1px; }
 .g-verdict .title { color: var(--ink); }
 .gs .fig { color: var(--ink); } .gs.watch .fig { color: var(--watch); } .gs.concern .fig { color: var(--concern); }
@@ -165,8 +167,13 @@
 [data-ui=new] td.down { color: var(--concern); font-weight: 600; }
 [data-ui=new] .card > .scroll, [data-ui=new] .card.scroll { overflow-x: auto; }
 /* figure cards: the same height and rhythm on every screen */
-[data-ui=new] .kpi .value { font-size: 26px; }
-[data-ui=new] .kpi .note { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+[data-ui=new] .kpi { container-type: inline-size; }
+[data-ui=new] .kpi .value { font-size: clamp(19px, 13cqi, 26px); }
+[data-ui=new] .kpi .label { padding-right: 26px; }
+/* six figures never leave one stranded on a row of its own */
+@media (max-width: 1180px) { [data-ui=new] .kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 720px) { [data-ui=new] .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+[data-ui=new] .kpi .note { max-height: 2.9em; overflow: hidden; text-overflow: ellipsis; }
 .spark { position: relative; height: 34px; margin-top: 12px; --c: var(--good); }
 .spark.watch { --c: var(--watch); } .spark.concern { --c: var(--concern); }
 .spark svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
@@ -281,7 +288,7 @@
 .calm .cells { max-height: 260px; }
 @media (min-width: 901px) { [data-ui=new] .grid.one table { table-layout: fixed; } }
 @media (max-width: 900px) { [data-ui=new] .grid.one table { table-layout: auto; } [data-ui=new] .grid.one table th:first-child, [data-ui=new] .grid.one table td:first-child { width: auto; } }
-@media (max-width: 560px) { [data-ui=new] .kpi .value { font-size: 21px; } .rowhead { flex-wrap: wrap; } }
+@media (max-width: 560px) { .rowhead { flex-wrap: wrap; } }
 [data-ui=new] .grid > .span { grid-column: 1 / -1; }
 
 /* ===== the senior's newer cards: path to ready, risk in riyals, findings, macro, book, loan shapes ===== */

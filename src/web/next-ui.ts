@@ -10,7 +10,8 @@ import { axisLabels, chart, day, esc, labelStep, num, pointTip, sar } from './ap
 type Tone = 'good' | 'watch' | 'concern';
 
 /** The draft is on only for ?ui=new. */
-export const NEW_UI = new URLSearchParams(location.search).get('ui') === 'new';
+// `?ui=new` is also honoured when it was typed onto the end of a link that already had a query (`?b=bakery?ui=new`)
+export const NEW_UI = /[?&]ui=new(?:&|$|#)/.test(location.search);
 
 /** The draft's stylesheet is requested only for ?ui=new, so the classic page never loads it. start() waits for it, so the first screen never appears unstyled. */
 export const styleReady: Promise<void> = NEW_UI

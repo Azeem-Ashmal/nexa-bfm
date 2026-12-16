@@ -42,3 +42,7 @@ main details > summary:focus-visible { outline: 3px solid rgba(0, 122, 255, .35)
 
 /* ---------- two cards side by side share one height, so every row has a clean top and bottom edge */
 .two, .half { align-items: stretch; }
+
+/* ---------- hover cards: a long value wraps inside the card instead of running out of it */
+#tip .tip-in td:last-child { white-space: normal; min-width: 8.5em; overflow-wrap: anywhere; }
+#tip { overflow-wrap: break-word; }
