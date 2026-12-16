@@ -472,7 +472,7 @@ function leaveThen(show: () => void): void {
     window.scrollTo({ top: 0 });
     show();
     requestAnimationFrame(() => main.classList.remove('leaving'));
-  }, 190);
+  }, 150);
 }
 
 /** Glide the white selector under the chosen tab. The first placement is instant; after that it moves with a soft spring. */
@@ -1663,7 +1663,11 @@ async function start(): Promise<void> {
     void load(sel.value);
   });
   ($('#asofDate') as HTMLInputElement).addEventListener('change', (e) => { const v = (e.target as HTMLInputElement).value; if (v) void load(sel.value, v); });
-  document.querySelectorAll<HTMLButtonElement>('.tabwrap button').forEach((b) => b.addEventListener('click', () => go(b.dataset.tab!)));
+  document.querySelectorAll<HTMLButtonElement>('.tabwrap button').forEach((b) => b.addEventListener('click', () => {
+    // choosing the tab you are already on does nothing new: no second animation, just back to the top
+    if (b.dataset.tab === tab && tab !== 'manage' && state && !stale && $('#main').firstElementChild) { if (window.scrollY > 4) window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+    go(b.dataset.tab!);
+  }));
   document.addEventListener('click', (e) => {
     const m = (e.target as Element).closest?.('[data-manage]');
     if (m) { showManage({ v: 'detail', id: m.getAttribute('data-manage')! }); go('manage'); }
