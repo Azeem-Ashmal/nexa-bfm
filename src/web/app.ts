@@ -1087,6 +1087,159 @@ function viewLong(): string {
 
 // ---------- What to change
 /** The path to ready: the changes that make a bigger loan safe, searched over a menu built for this business. */
+/**
+ * Route cards (What to change): one card per route to the target. A tap opens the route underneath, change by
+ * change: what each change moves in the business (cash from trading in the weakest year, the room for an
+ * instalment, the loan each riyal of instalment carries), which check then holds the loan, and a panel to switch
+ * the route's changes on and off, read from every subset measured on the futures.
+ */
+function routeCards(): string {
+  const r = state!.a.pathToReady!;
+  const plans = r.plans.filter((p) => p.build);
+  if (!plans.length) return '';
+  const limitName: Record<string, string> = { cash: 'cash over the term', 'debt cover': 'debt cover in the weakest year', 'near-term cash': 'cash in the next 13 weeks', 'turnover cap': "the bank's turnover cap", 'no room': 'no loan safe yet' };
+  const kindName: Record<string, string> = { 'least effort': 'Least effort', 'most likely': 'Most likely carried through', 'bank alone': 'The bank on its own', furthest: 'As far as the changes go', 'past the cap': 'Past the target and the cap', turnaround: 'Turnaround first' };
+  // the same changes found by two searches are one card with both names
+  const groups: { kinds: string[]; p: (typeof plans)[number] }[] = [];
+  for (const p of plans) {
+    const k = p.ids.join('+') + (p.capLifted ? '|open' : '');
+    const g = groups.find((x) => x.p.ids.join('+') + (x.p.capLifted ? '|open' : '') === k);
+    if (g) g.kinds.push(kindName[p.kind]!); else groups.push({ kinds: [kindName[p.kind]!], p });
+  }
+  const whoPill = (who: string) => `<span class="pill ${who === 'bank' ? 'watch' : 'good'}">${who === 'bank' ? 'Bank' : 'Owner'}</span>`;
+  const signed = (x: number) => `${x >= 0 ? '+' : '−'}${num(Math.abs(x))}`;
+  const turn = (p: (typeof plans)[number]) => p.kind === 'turnaround';
+  const need = r.capacity ? r.capacity.floor * r.capacity.existingDebt : 0; // cash from trading before any loan is safe
+  const held = (lim: string, lifted?: boolean) => lifted && lim === 'turnover cap' ? 'the most tested here, 60% of a year’s sales' : limitName[lim] ?? lim;
+
+  const cards = groups.map(({ kinds, p }, i) => {
+    const b = p.build!;
+    const end = b.length ? b[b.length - 1]! : p.start!;
+    const head = turn(p) ? `${sar(end.surplus)}<span>cash from trading in the weakest year, from ${sar(p.start!.surplus)}</span>`
+      : `${sar(p.reach)}<span>${p.capLifted ? `safe with the cap lifted; ${sar(r.now.amount)} today` : p.reaches ? `reaches the target of ${sar(r.target.amount)}` : `${sar(r.target.amount - p.reach)} short of the target`}</span>`;
+    const tone = turn(p) ? 'concern' : p.capLifted ? 'alt' : p.reaches ? 'good' : 'watch';
+    const tag = turn(p) ? 'No loan yet' : p.capLifted ? 'Headroom' : p.reaches ? 'Gets there' : 'Part way';
+    return `<button type="button" class="route" data-route="${i}" aria-expanded="false" aria-controls="route-${i}">
+      <div class="rk"><span class="pill ${tone}">${tag}</span> ${esc(kinds.join(' · '))}</div>
+      <div class="rr">${head}</div>
+      <ol class="rc">${b.map((s) => `<li>${whoPill(s.who)} <span>${esc(s.title)}</span><b>${turn(p) ? signed(s.surplus - (b[b.indexOf(s) - 1]?.surplus ?? p.start!.surplus)) : signed(s.adds)}</b></li>`).join('')}</ol>
+      <div class="rf">${b.length} change${b.length === 1 ? '' : 's'} · chance carried through ${chance(p.followThrough)}${r.alsoLends && b.some((s) => s.alsoLends) ? ` · plus ${sar(b.reduce((t, s) => t + s.alsoLends, 0))} against invoices` : ''}</div>
+      <div class="rmore">See how it gets there</div>
+    </button>`;
+  });
+
+  const details = groups.map(({ kinds, p }, i) => {
+    const b = p.build!, st = p.start!;
+    const isTurn = turn(p);
+    // scale: loans from 0 to the larger of the end and the target; a turnaround from its start to what is needed
+    const lo = isTurn ? Math.min(st.surplus, ...b.map((x) => x.surplus)) : 0;
+    const hi = isTurn ? Math.max(need, ...b.map((x) => x.surplus)) : Math.max(p.reach, r.target.amount, ...b.map((x) => x.safeLoan), 1);
+    const pos = (x: number) => `${Math.max(0, Math.min(100, ((x - lo) / (hi - lo || 1)) * 100)).toFixed(1)}%`;
+    const val = (x: { safeLoan: number; surplus: number }) => isTurn ? x.surplus : x.safeLoan;
+    const goal = isTurn ? need : p.capLifted ? r.now.amount : r.target.amount;
+    const goalName = isTurn ? 'where debt cover first allows a loan' : p.capLifted ? "today's cap" : 'the target';
+    const bar = (from: number, to: number, cls: string) => `<div class="rb"><div class="seg now" style="width:${pos(Math.min(from, to))}"></div>${to > from ? `<div class="seg ${cls}" style="width:calc(${pos(to)} - ${pos(from)})"></div>` : ''}<div class="goal" style="left:${pos(goal)}"></div></div>`;
+    const steps = b.map((s, k) => {
+      const prev = k ? b[k - 1]! : st;
+      const dS = s.surplus - prev.surplus, dRoom = s.roomPerMonth - prev.roomPerMonth;
+      const termMoved = s.tenorMonths !== prev.tenorMonths;
+      const tile = (name: string, before: string, after: string, delta: string, on: boolean) => `<div class="rt${on ? ' on' : ''}"><div>${name}</div><b>${after}</b><span>${before} before · ${delta}</span></div>`;
+      const how = s.acts === 'loan shape'
+        ? `It changes nothing in the trading. ${termMoved ? `Over ${s.tenorMonths} months instead of ${prev.tenorMonths}, each riyal of monthly instalment carries ${num(s.loanPerInstalment)} riyals of loan instead of ${num(prev.loanPerInstalment)}, so the same room for an instalment carries a bigger loan.` : 'It moves when and how the instalments fall, so the cash checks pass at a higher amount.'}${s.adds < 0 ? ' Here it lowers the amount: a longer term stretches the cash checks over more months, which only pays off once the changes that add cash are made.' : ''}`
+        : s.acts === 'existing debt' ? 'It pays off existing loans inside the new one, so less of each month goes on old debt and more room is left for the new instalment.'
+        : s.acts === 'cash' ? `It frees cash rather than adding profit, so it mostly helps the cash checks (going past the overdraft limit) rather than debt cover.${s.alsoLends ? ` The bank also lends ${sar(s.alsoLends)} against invoices on it.` : ''}`
+        : `It adds ${sar(dS)} a year to cash from trading in the weakest year. The bank lets 1 riyal in every ${String(r.capacity?.floor ?? 1.25)} of that go on debt, so the room for a new instalment grows by ${sar(dRoom)} a month${s.roomPerMonth <= 0 ? `, but it is still below nothing: existing debt takes more than the bank allows, so this closes the gap rather than making room` : s.loanPerInstalment ? `, and at ${num(s.loanPerInstalment)} riyals of loan per riyal of instalment that is room for about ${sar(Math.max(0, s.roomPerMonth - Math.max(0, prev.roomPerMonth)) * s.loanPerInstalment)} more loan` : ''}.`;
+      const loanLine = isTurn ? `Still no loan is safe: ${sar(Math.max(0, need - s.surplus))} a year more is needed before debt cover allows one.` : `Safe loan ${sar(prev.safeLoan)} → <b>${sar(s.safeLoan)}</b> (${signed(s.adds)}), now held by ${held(s.limitedBy, p.capLifted)}.`;
+      return `<div class="rstep">
+        <button type="button" class="rung rs" data-step aria-expanded="false">
+          <div class="rl"><b><i>${k + 1}</i> ${whoPill(s.who)} ${esc(s.title)}</b><span>${isTurn ? `cash from trading ${signed(dS)} a year` : `held by ${held(s.limitedBy, p.capLifted)}`}</span></div>
+          ${bar(val(prev), val(s), 'step')}
+          <div class="rv">${sar(val(s))}<span class="${(isTurn ? dS : s.adds) >= 0 ? 'good' : 'concern'}">${signed(isTurn ? dS : s.adds)}</span></div>
+        </button>
+        <div class="rwhy" hidden>
+          <p><b>Why here.</b> ${esc(s.why)}</p>
+          <p><b>How it gets there.</b> ${how}</p>
+          <div class="rtiles">
+            ${tile('Cash from trading, weakest year', sar(prev.surplus), sar(s.surplus), signed(dS), Math.abs(dS) >= 1000)}
+            ${tile('Room for a new instalment', `${sar(prev.roomPerMonth)}/mo`, `${sar(s.roomPerMonth)}/mo`, signed(dRoom), Math.abs(dRoom) >= 100)}
+            ${tile('Loan per riyal of instalment', num(prev.loanPerInstalment), `${num(s.loanPerInstalment)} (${s.tenorMonths} mo)`, termMoved ? `${prev.tenorMonths} → ${s.tenorMonths} months` : 'same term', termMoved)}
+          </div>
+          <p>${loanLine}</p>
+          <p class="small">${s.who === 'bank' ? 'The bank does this, in how it offers the loan.' : 'The owner does this.'} Effort ${s.effort} of 5; chance it is carried through ${chance(s.followThrough)} (a stand-in until the bank's own follow-ups show it). Every figure is from the same simulated futures, with this change and every one above it made.</p>
+        </div>
+      </div>`;
+    }).join('');
+    const combos = p.combos ? esc(JSON.stringify(p.combos.map((c) => [c.ids, c.safeLoan, c.limitedBy, c.surplus]))) : '';
+    const tryIt = p.combos && b.length > 1 ? `<div class="rtry" data-combos="${combos}" data-start="${val(st)}" data-start-surplus="${st.surplus}" data-start-limit="${esc(st.limitedBy)}" data-turn="${isTurn ? 1 : 0}" data-lifted="${p.capLifted ? 1 : 0}" data-goal="${goal}" data-lo="${lo}" data-hi="${hi}">
+        <h4>Try it: switch changes on and off</h4>
+        <div class="rtoggles">${b.map((s) => `<label><input type="checkbox" value="${esc(s.id)}" checked> ${esc(s.title)}</label>`).join('')}</div>
+        <div class="rout"></div>
+        <p class="small">Every mix of these changes was run on the futures beforehand, so each answer here is measured, not added up: changes that overlap add less together than apart.</p>
+      </div>` : '';
+    return `<div class="rdetail" id="route-${i}" data-route-detail="${i}" hidden>
+      <h4>${esc(kinds.join(' · '))}: how it gets there</h4>
+      <p class="small" style="margin:0 0 8px">Tap a change to see what it moves in the business. The line marks ${goalName}${isTurn ? ` (${sar(need)} a year: the bank's ${String(r.capacity?.floor ?? 1.25)} times the ${sar(r.capacity?.existingDebt ?? 0)} of debt already paid each year)` : ''}.</p>
+      <div class="ladder">
+        <div class="rung rs0"><div class="rl"><b>${isTurn ? 'Today' : p.capLifted ? 'Today, cap lifted' : 'Today'}</b><span>${isTurn ? 'cash from trading in the weakest year' : `held by ${held(st.limitedBy, p.capLifted)}`}</span></div>${bar(0, val(st), 'now')}<div class="rv">${sar(val(st))}</div></div>
+        ${steps}
+      </div>
+      ${tryIt}
+    </div>`;
+  });
+
+  return `<h3 style="margin-top:4px">Routes</h3>
+    <div class="routes">${cards.join('')}</div>
+    ${details.join('')}
+    <p class="small">Tap a route to open it underneath. Bank changes are in how the loan is offered and need nothing from the owner. A loan counts as safe when cash goes past the overdraft limit in 1 future in 10 or fewer over the term, and debt cover in the weakest year stays at the bank's floor.</p>`;
+}
+
+/** Route cards: open one route at a time, open a change's detail, and read a mix of changes from the measured subsets. */
+function wireRoutes(): void {
+  const limitName: Record<string, string> = { cash: 'cash over the term', 'debt cover': 'debt cover in the weakest year', 'near-term cash': 'cash in the next 13 weeks', 'turnover cap': "the bank's turnover cap", 'no room': 'no loan safe yet' };
+  const update = (box: HTMLElement) => {
+    const combos = JSON.parse(box.dataset.combos ?? '[]') as [string[], number, string, number][];
+    const on = Array.from(box.querySelectorAll<HTMLInputElement>('input:checked')).map((x) => x.value).sort().join('+');
+    const turn = box.dataset.turn === '1';
+    const hit = combos.find((c) => [...c[0]].sort().join('+') === on);
+    const loan = hit ? hit[1] : Number(box.dataset.start), surplus = hit ? hit[3] : Number(box.dataset.startSurplus), lim = hit ? hit[2] : box.dataset.startLimit ?? '';
+    const v = turn ? surplus : loan, lo = Number(box.dataset.lo), hi = Number(box.dataset.hi), goal = Number(box.dataset.goal);
+    const pos = (x: number) => `${Math.max(0, Math.min(100, ((x - lo) / (hi - lo || 1)) * 100)).toFixed(1)}%`;
+    box.querySelector('.rout')!.innerHTML = `<div class="rb big"><div class="seg step" style="width:${pos(v)}"></div><div class="goal" style="left:${pos(goal)}"></div></div>
+      <p>${turn ? `Cash from trading in the weakest year: <b>${sar(surplus)}</b>. ${surplus >= goal ? 'Debt cover now allows a loan.' : `${sar(goal - surplus)} a year short of where debt cover allows any loan.`}`
+        : `Safe loan with these: <b>${sar(loan)}</b>, held by ${box.dataset.lifted === '1' && lim === 'turnover cap' ? 'the most tested here, 60% of a year’s sales' : limitName[lim] ?? lim}. Cash from trading in the weakest year: ${sar(surplus)}.`}</p>`;
+  };
+  document.addEventListener('click', (e) => {
+    const t = e.target as Element;
+    const card = t.closest?.('.route') as HTMLElement | null;
+    if (card) {
+      const i = card.dataset.route!, open = card.getAttribute('aria-expanded') === 'true';
+      document.querySelectorAll<HTMLElement>('.route').forEach((c) => c.setAttribute('aria-expanded', 'false'));
+      document.querySelectorAll<HTMLElement>('[data-route-detail]').forEach((d) => { d.hidden = true; });
+      if (!open) {
+        card.setAttribute('aria-expanded', 'true');
+        const d = document.querySelector<HTMLElement>(`[data-route-detail="${i}"]`);
+        if (d) {
+          d.hidden = false;
+          d.querySelectorAll<HTMLElement>('.rtry').forEach(update);
+          d.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+      }
+      return;
+    }
+    const step = t.closest?.('[data-step]') as HTMLElement | null;
+    if (step) {
+      const why = step.nextElementSibling as HTMLElement | null;
+      const open = step.getAttribute('aria-expanded') === 'true';
+      step.setAttribute('aria-expanded', open ? 'false' : 'true');
+      if (why) why.hidden = open;
+    }
+  });
+  document.addEventListener('change', (e) => {
+    const box = (e.target as Element).closest?.('.rtry') as HTMLElement | null;
+    if (box) update(box);
+  });
+}
+
 function viewPath(): string {
   const { a } = state!;
   const r = a.pathToReady;
@@ -1094,16 +1247,16 @@ function viewPath(): string {
   const top = Math.max(r.target.amount, r.reach, 1);
   const w = (x: number) => `${Math.max(0, Math.min(100, (x / top) * 100)).toFixed(1)}%`;
   const target = `${sar(r.target.amount)} (${esc(r.target.source)})`;
-  const how = 'The largest-safe-loan search run again on the same simulated futures, with this change and every one above it made';
+  const full = r.target.source.startsWith('the ') ? esc(r.target.source) : `the full ${esc(r.target.source)}`;
   const blocked = r.now.noRoomBecause === 'debt cover' ? 'cash from trading does not cover the debt already held, with the room the bank asks for'
     : r.now.noRoomBecause === 'near-term cash' ? 'the next 13 weeks already carry too high a chance of going past the overdraft limit'
     : 'cash goes past the overdraft limit in too many futures even without a new loan';
   const limitName: Record<string, string> = { cash: 'cash over the term', 'debt cover': 'debt cover in the weakest year', 'near-term cash': 'cash in the next 13 weeks', 'turnover cap': "the bank's turnover cap", 'no room': 'no room' };
-  const byId = new Map(r.options.map((x) => [x.id, x]));
   const unlocked = Math.max(0, r.reach - r.now.amount) + r.alsoLends;
   const also = r.alsoLends > 0 ? ` On top of the term loan, the bank lends ${sar(r.alsoLends)} against invoices.` : '';
-  const lead = r.status === 'ready now' ? `Ready now: the business can safely carry ${sar(r.now.amount)}, the full ${esc(r.target.source)}.`
-    : r.status === 'ready with changes' ? `Ready with ${r.steps.length === 1 ? 'one change' : `${r.steps.length} changes`}: the safe loan goes from ${sar(r.now.amount)} to ${sar(r.reach)}, the full ${esc(r.target.source)}.${also}`
+  const capHides = r.open > r.now.amount + 5000 ? ` The cap holds it there: without it, the business could already carry ${sar(r.open)} as it trades today.` : '';
+  const lead = r.status === 'ready now' ? `Ready now: the business can safely carry ${sar(r.now.amount)}, ${full}.${capHides}`
+    : r.status === 'ready with changes' ? `Ready with ${r.steps.length === 1 ? 'one change' : `${r.steps.length} changes`}: the safe loan goes from ${sar(r.now.amount)} to ${sar(r.reach)}, ${full}.${also}`
     : r.status === 'partly' ? `These changes take the safe loan from ${sar(r.now.amount)} to ${sar(r.reach)}, ${sar(r.shortBy)} short of ${target}.${also}`
     : `Not ready yet: ${blocked}. Nothing on the menu below changes that on its own; the sum further down shows how far off it is.`;
   const whoPill = (who: string) => `<span class="pill ${who === 'bank' ? 'watch' : 'good'}">${who === 'bank' ? 'Bank' : 'Owner'}</span>`;
@@ -1113,14 +1266,7 @@ function viewPath(): string {
       <div class="rb"><div class="seg now" style="width:${w(before)}"></div>${after > before ? `<div class="seg ${tone}" style="width:${w(after - before)}"></div>` : ''}<div class="goal" style="left:${w(r.target.amount)}"></div></div>
       <div class="rv">${sar(after)}${after > before && tone !== 'now' ? `<span class="good">+${nf.format(Math.round(after - before))}</span>` : ''}</div>
     </div>`;
-  let prev = r.now.amount;
-  const rungs = [row('Today', r.now.amount > 0 ? `held back by ${limitName[r.now.limitedBy] ?? r.now.limitedBy}` : '', 0, r.now.amount, 'now',
-    pointTip('Largest safe loan today', [['Amount', sar(r.now.amount)], ['Monthly instalment', sar(r.now.instalment)], ['Held back by', limitName[r.now.limitedBy] ?? r.now.limitedBy], ['Rule', 'chance of going past the limit 1 in 10 or less, debt cover at the bank’s floor'], ['Measured on', 'the simulated futures as things stand']]))];
-  for (const s of r.steps) {
-    const o = byId.get(s.id);
-    rungs.push(row(s.title, s.adds > 0 ? s.why : `No loan is safe with this alone; it is needed together with the changes below it. ${s.why}`, prev, s.safeLoan, 'step', pointTip(s.title, [['Safe loan before', sar(prev)], ['Safe loan after', sar(s.safeLoan)], ['Adds', sar(s.adds)], ['Who acts', s.who === 'bank' ? 'the bank, in how it offers the loan' : 'the owner'], ...(o ? [['Effort (1 to 5)', String(o.effort)], ['Chance it is carried through', `${chance(o.followThrough)} (stand-in until the bank's own follow-ups show it)`]] as [string, string][] : []), ['Measured on', how]]), s.who));
-    prev = s.safeLoan;
-  }
+  const prev = r.steps.length ? r.steps[r.steps.length - 1]!.safeLoan : r.now.amount;
   const se = r.seasonal;
   const seasonLine = !se ? '' : se.adds > 0
     ? row('Repay more in strong months, less in weak ones', `instalments from ${sar(se.range.min)} to ${sar(se.range.max)} a month, the same value to the bank as level ones`, prev, se.safeLoan, 'season',
@@ -1128,15 +1274,7 @@ function viewPath(): string {
     : '';
   const seasonNote = se && se.adds === 0 && r.status !== 'ready now' ? `<p class="small">Matching repayments to the seasons (${sar(se.range.min)} to ${sar(se.range.max)} a month, the same value to the bank) does not raise this amount${r.limitedBy === 'debt cover' ? ': the limit is debt cover over a full year, which the shape of the year’s payments does not change' : ''}.${se.probTroubleLevel !== null && se.probTroubleMatched !== null && se.probTroubleLevel - se.probTroubleMatched >= 0.01 ? ` It does lower the chance of going past the limit during the term from ${chance(se.probTroubleLevel)} to ${chance(se.probTroubleMatched)}.` : ''}</p>` : '';
 
-  // three routes: least effort, most likely to be carried through, and what the bank can do on its own
-  const planName = { 'least effort': 'Least effort', 'most likely': 'Most likely to be carried through', 'bank alone': 'What the bank can do on its own' } as const;
-  const seen = new Set<string>();
-  const plans = r.plans.filter((p) => { const k = p.ids.slice().sort().join('+'); if (seen.has(k)) return false; seen.add(k); return true; });
-  const routes = plans.length ? `<h3 style="margin-top:16px">Routes to the target</h3>
-    <table><tr><th>Route</th><th>Changes</th><th>Safe loan</th><th>Chance it is carried through</th></tr>
-    ${plans.map((p) => `<tr><td>${planName[p.kind]}</td><td>${p.ids.map((id) => `${whoPill(byId.get(id)?.who ?? 'owner')} ${esc(byId.get(id)?.title ?? id)}`).join('<br>')}</td><td>${sar(p.reach)}${p.reaches ? '' : ' <span class="small">(short of the target)</span>'}</td><td>${chance(p.followThrough)}</td></tr>`).join('')}
-    </table><p class="small">Each route is one change from each kind at most, searched across every combination and then run on the futures with all its changes made together. Chances that a change is carried through are stand-ins until the bank’s own follow-ups (did the advice work, below) show how often owners do them.</p>` : '';
-
+  const routes = routeCards();
   // any one of these on its own
   const pp = (x: number) => `${(x * 100).toFixed(x < 0.1 ? 1 : 0)}%`;
   const longest = Math.max(...r.options.filter((x) => x.group === 'tenor').map((x) => x.loan?.tenorMonths ?? 0), 0);
@@ -1159,17 +1297,18 @@ function viewPath(): string {
     : `<h3 style="margin-top:16px">How far it can go</h3><p style="margin:0">With every change on the menu made, the cash path could carry up to <b>${sar(ce.amount)}</b>, held there by ${limitName[ce.limitedBy] ?? ce.limitedBy}. ${ce.amount > ce.cap ? `The bank’s own cap is ${sar(ce.cap)}: past it, the limit is the bank’s rule, not the business.` : `That is the ceiling for this business as it trades today; past it, only more sales would move it.`}</p>`;
 
   // every change measured
-  const menuRows = r.options.map((o) => `<tr${pointTip(o.title, [['Why here', o.why], ['Safe loan with this alone', sar(o.alone)], ['Effort (1 to 5)', String(o.effort)], ['Chance it is carried through', `${chance(o.followThrough)} (stand-in)`]])} tabindex="0"><td>${whoPill(o.who)} ${esc(o.title)}</td><td>${o.adds > 0 ? `+${num(o.adds)}` : '–'}</td><td>${o.effort}</td></tr>`).join('');
-  const menu = r.options.length && r.status !== 'ready now' ? `<details style="margin-top:14px"><summary>Every change tried for this business (${r.options.length}), and what each adds alone</summary>
-    <table><tr><th>Change</th><th>Adds to the safe loan alone</th><th>Effort</th></tr>${menuRows}</table>
-    <p class="small">Only changes this business's own statements show could apply are tried. Tap one for why it matters here. Each is measured up to the target, so a change can add more than it shows once others are made.</p></details>` : '';
+  const horizon = 'Less than today on its own: a longer term stretches the cash checks over more months, so it only helps once the changes that add cash are made';
+  const menuRows = r.options.map((o) => `<tr${pointTip(o.title, [['Why here', o.why], ['Safe loan with this alone', sar(o.alone)], ['Most it carries alone, cap lifted', sar(o.upTo)], ...(o.alone < r.now.amount && o.group === 'tenor' ? [['Why lower', horizon]] as [string, string][] : []), ['Effort (1 to 5)', String(o.effort)], ['Chance it is carried through', `${chance(o.followThrough)} (stand-in)`]])} tabindex="0"><td>${whoPill(o.who)} ${esc(o.title)}</td><td>${o.adds > 0 ? `+${num(o.adds)}` : o.alone < r.now.amount ? `<span class="concern">${num(o.alone - r.now.amount)}</span>` : '–'}</td><td>${o.upTo > r.open ? `+${num(o.upTo - r.open)}` : '–'}</td><td>${o.effort}</td></tr>`).join('');
+  const menu = r.options.length ? `<details style="margin-top:14px"><summary>Every change tried for this business (${r.options.length}), and what each does alone</summary>
+    <table><tr><th>Change</th><th>Adds to the safe loan, up to the target</th><th>Adds past the target and cap</th><th>Effort</th></tr>${menuRows}</table>
+    <p class="small">Only changes this business's own statements show could apply are tried. Tap one for why it matters here. The first column stops at the target; the second measures the same change with the bank's cap lifted, so it shows what each is worth even where the target is already met.${r.options.some((o) => o.alone < r.now.amount && o.group === 'tenor') ? ' A longer term can show less than today on its own: it stretches the cash checks over more months, so it helps only once changes that add cash are made.' : ''}</p></details>` : '';
 
   return `<div class="card path" style="margin-bottom:14px">
     <h3>Path to ready</h3>
     <p class="lead" style="margin:0 0 10px">${lead}${unlocked > 0 && r.status !== 'ready now' ? ` <b>${sar(unlocked)}</b> of lending unlocked.` : ''}</p>
-    ${(r.status === 'ready now' || r.status === 'not yet') && !r.steps.length ? '' : `<div class="ladder">${rungs.join('')}${seasonLine}</div>
-    <p class="small">The line marks the target: ${target}. Each change is added to the ones above it, so the order is the order to do them in. Changes marked Bank are in how the loan is offered and need nothing from the owner. A loan is counted safe when cash goes past the overdraft limit in 1 future in 10 or fewer over the term, and debt cover in the weakest year stays at the bank’s floor.${r.steps.length > 1 ? ` Chance the whole path is carried through: ${chance(r.followThrough)}.` : ''}</p>`}
-    ${seasonNote}${routes}${frontier}${capSum}${ceilingText}${menu}
+    ${routes}
+    ${seasonLine ? `<div class="ladder">${seasonLine}</div>` : ''}
+    ${seasonNote}${frontier}${capSum}${ceilingText}${menu}
   </div>`;
 }
 
@@ -1338,6 +1477,7 @@ async function start(): Promise<void> {
     if (m) { showManage({ v: 'detail', id: m.getAttribute('data-manage')! }); go('manage'); }
   });
   wireTips();
+  wireRoutes();
   window.addEventListener('scroll', () => $('.bar').classList.toggle('lifted', window.scrollY > 4), { passive: true });
   moveThumb();
   window.addEventListener('resize', moveThumb);

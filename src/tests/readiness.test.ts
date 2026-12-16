@@ -221,6 +221,35 @@ test('path to ready finds more than cheaper suppliers: a longer term where debt 
   for (const g of ['suppliers', 'price', 'payroll', 'tenor', 'grace', 'refinance', 'receivables', 'drawings']) assert.ok(used.has(g), `no ${g} change on any menu`);
 });
 
+test('route cards: every business gets a route, each built change by change, and the full mix matches the end', () => {
+  for (const id of IDS) {
+    const d = load(id);
+    const r = analyse(d, defaultAsOf(d), fast).pathToReady!;
+    const routes = r.plans.filter((p) => p.build && p.start);
+    assert.ok(routes.length > 0, `${id}: no route card`);
+    assert.ok(r.open >= r.now.amount - 5000, `${id}: lifting the cap must not lower today's amount`);
+    for (const o of r.options) assert.ok(o.upTo >= o.alone - 5000, `${id}: ${o.id} past the target is below up to the target`);
+    for (const p of routes) {
+      let prev = p.start!.safeLoan;
+      for (const s of p.build!) { assert.equal(s.adds, s.safeLoan - prev, `${id}: ${p.kind} ${s.id} adds`); prev = s.safeLoan; }
+      assert.deepEqual(p.build!.map((s) => s.id), p.ids, `${id}: ${p.kind} build follows the route`);
+      if (p.combos) {
+        assert.equal(p.combos.length, 2 ** p.ids.length - 1, `${id}: ${p.kind} every mix measured`);
+        const all = p.combos.find((c) => c.ids.length === p.ids.length)!;
+        assert.equal(all.safeLoan, prev, `${id}: ${p.kind} all changes on matches the end of the route`);
+      }
+      if (p.kind === 'turnaround') {
+        let sp = p.start!.surplus;
+        for (const s of p.build!) { assert.ok(s.surplus > sp, `${id}: turnaround ${s.id} must add cash from trading`); sp = s.surplus; }
+      }
+    }
+  }
+  // the businesses that used to show little now get room past the target, or the gap to close
+  const get = (id: string) => { const d = load(id); return analyse(d, defaultAsOf(d), fast).pathToReady!; };
+  assert.ok(get('coffee').plans.some((p) => p.kind === 'past the cap'), 'coffee: room past the cap');
+  assert.ok(get('workshop').plans.some((p) => p.kind === 'turnaround'), 'workshop: a turnaround route');
+});
+
 test("path to ready aims at Nexa's indicative amount when Nexa has sized the business", () => {
   const d = load('grocer');
   const withNexa: CustomerData = { ...d, nexa: { ...(d.nexa ?? {}), source: 'test', sizing: { indicativeAmount: 300_000, tenorMonths: 24 } } as CustomerData['nexa'] };

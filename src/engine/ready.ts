@@ -64,6 +64,9 @@ export interface ReadyOption {
   alone: number;
   /** What it adds alone to the safe loan today. */
   adds: number;
+  /** Measured past the target: the largest safe new money with this change alone, the bank's cap lifted to the
+   * ceiling's. Against `PathToReady.open` it shows what a change is worth where the target or the cap hides it. */
+  upTo: number;
 }
 
 export interface ReadyStep {
@@ -78,8 +81,39 @@ export interface ReadyStep {
   adds: number;
 }
 
+/** Where the business stands at one point of a route: the safe loan and the debt-cover sum behind it. */
+export interface RoutePoint {
+  safeLoan: number;
+  limitedBy: SafeLoan['limitedBy'];
+  /** Cash from trading before debt in the weakest year of the term, with the changes so far made. */
+  surplus: number;
+  /** Most a new instalment may take each month under the bank's debt-cover floor (negative: none). */
+  roomPerMonth: number;
+  /** Riyals of loan each riyal of monthly instalment carries at the term so far. */
+  loanPerInstalment: number;
+  tenorMonths: number;
+}
+
+/** One change on a route, with the business as it stands once it and every change before it are made. */
+export interface RouteStep extends RoutePoint {
+  id: string;
+  title: string;
+  why: string;
+  who: Who;
+  acts: Acts;
+  effort: number;
+  followThrough: number;
+  /** What it adds to the safe loan after the changes before it. */
+  adds: number;
+  /** Lending the bank makes on this change besides the term loan (a line against invoices). */
+  alsoLends: number;
+}
+
 export interface ReadyPlan {
-  kind: 'least effort' | 'most likely' | 'bank alone';
+  /** 'furthest': no route reaches the target, so the ladder's changes as far as they go. 'past the cap': the
+   * target is met, so the changes that show the room past it. 'turnaround': no loan is safe with every change,
+   * so how far each closes the gap in cash from trading. */
+  kind: 'least effort' | 'most likely' | 'bank alone' | 'furthest' | 'past the cap' | 'turnaround';
   ids: string[];
   /** Largest safe new money with the plan, checked on the futures. */
   reach: number;
@@ -87,6 +121,13 @@ export interface ReadyPlan {
   effort: number;
   /** Chance every change in it is carried through, if each is independent. */
   followThrough: number;
+  /** The business before the route, then after each change in order (filled when `detail` is on). */
+  start?: RoutePoint;
+  build?: RouteStep[];
+  /** Every subset of the route's changes, measured: the page lets the reader switch changes on and off. */
+  combos?: { ids: string[]; safeLoan: number; limitedBy: SafeLoan['limitedBy']; surplus: number }[];
+  /** Measured with the bank's cap lifted (the 'past the cap' and 'turnaround' routes). */
+  capLifted?: boolean;
 }
 
 /** The smallest amount of one owner change that reaches the target on its own. */
@@ -141,6 +182,8 @@ export interface PathToReady {
   target: { amount: number; source: string };
   /** Largest safe loan as things stand. */
   now: SafeLoan;
+  /** Largest safe loan as things stand with the bank's cap lifted to the ceiling's: the room the cap hides. */
+  open: number;
   /** Every change measured, biggest first. */
   options: ReadyOption[];
   /** The plan shown as the ladder, in the order to do it. */
@@ -182,6 +225,9 @@ export interface ReadyOptions {
   target?: { amount: number; source: string };
   /** Terms the bank offers (Nexa Bank settings, permitted tenors). Stand-in: up to 48 months. */
   tenors?: number[];
+  /** Measure each route change by change, and every subset of it, for the page (default true; the truth test
+   * turns it off). */
+  detail?: boolean;
 }
 
 const MAX_PLAN = 4;
@@ -213,8 +259,8 @@ function yearly(p: { amount: number; cadence: string }): number {
 }
 
 /** The changes worth measuring for this business: only those its own statements show could apply. */
-export function readyMenu(m: Model, pos: Position, template: LoanScenario, tenors: number[]): Omit<ReadyOption, 'alone' | 'adds'>[] {
-  const out: Omit<ReadyOption, 'alone' | 'adds'>[] = [];
+export function readyMenu(m: Model, pos: Position, template: LoanScenario, tenors: number[]): Omit<ReadyOption, 'alone' | 'adds' | 'upTo'>[] {
+  const out: Omit<ReadyOption, 'alone' | 'adds' | 'upTo'>[] = [];
   const sales = salesPerDay(m) * 365;
   const supplierYear = m.variableRatio * sales;
   const committed = m.patterns.filter((p) => p.flow === 'committed');
@@ -350,7 +396,7 @@ function withGrace(l: LoanScenario, grace: number, ref = 100_000): LoanScenario 
 
 interface Built { template: LoanScenario; levers: Levers; payoff: number; alsoLends: number }
 
-function build(base: LoanScenario, chosen: Omit<ReadyOption, 'alone' | 'adds'>[]): Built {
+function build(base: LoanScenario, chosen: Omit<ReadyOption, 'alone' | 'adds' | 'upTo'>[]): Built {
   let levers: Levers = { ...NO_LEVERS };
   let t: LoanScenario = { ...base, instalments: undefined };
   let grace = 0, payoff = 0, alsoLends = 0;
@@ -379,7 +425,7 @@ export function pathToReady(m: Model, pos: Position, o: ReadyOptions): PathToRea
 
   // every search stops at the target: past it, more room changes nothing on the path
   const memo = new Map<string, SafeLoan>();
-  const measure = (chosen: Omit<ReadyOption, 'alone' | 'adds'>[], limits = o.limits, stopAt: number | null = target.amount): SafeLoan => {
+  const measure = (chosen: Omit<ReadyOption, 'alone' | 'adds' | 'upTo'>[], limits = o.limits, stopAt: number | null = target.amount): SafeLoan => {
     const key = `${chosen.map((c) => c.id).sort().join('+')}|${limits?.turnoverCapShare ?? ''}|${stopAt}`;
     const hit = memo.get(key);
     if (hit) return hit;
@@ -391,7 +437,7 @@ export function pathToReady(m: Model, pos: Position, o: ReadyOptions): PathToRea
   };
 
   // how far the smallest loan is from passing each check (0 when it passes): guides the climb when no loan is safe
-  const distance = (chosen: Omit<ReadyOption, 'alone' | 'adds'>[]): number => {
+  const distance = (chosen: Omit<ReadyOption, 'alone' | 'adds' | 'upTo'>[]): number => {
     const b = build(o.loanTemplate, chosen);
     const l = { ...b.template, amount: b.payoff + 5000, instalments: b.template.instalments?.map((x) => (x * (b.payoff + 5000)) / b.template.amount) };
     const t = longRun(m, termMonths(b.template), { paths, bandK: o.bandK, levers: b.levers, loan: l });
@@ -400,10 +446,14 @@ export function pathToReady(m: Model, pos: Position, o: ReadyOptions): PathToRea
     return Math.max(0, t.probBeyondLimit - 0.1) + Math.max(0, n.probBeyondLimit - 0.1) + cover;
   };
 
+  // past the target: the same search with the bank's cap lifted to the ceiling's and no stop at the target
+  const lifted = { ...o.limits, turnoverCapShare: CEILING_CAP_SHARE, productMaximum: undefined };
+  const detail = o.detail !== false;
+  const open = detail ? measure([], lifted, null).amount : now.amount;
   const options: ReadyOption[] = menu.map((c) => {
     const alone = measure([c]).amount;
-    return { ...c, alone, adds: Math.max(0, alone - now.amount) };
-  }).sort((a, b) => b.adds - a.adds || a.effort - b.effort);
+    return { ...c, alone, adds: Math.max(0, alone - now.amount), upTo: detail ? measure([c], lifted, null).amount : alone };
+  }).sort((a, b) => b.adds - a.adds || b.upTo - a.upTo || a.effort - b.effort);
   const byId = new Map(options.map((x) => [x.id, x]));
 
   // ---- plans: search the combinations, one option per group, up to MAX_PLAN changes
@@ -572,7 +622,6 @@ export function pathToReady(m: Model, pos: Position, o: ReadyOptions): PathToRea
     const ownerSide = strongest.filter((x) => x.who === 'owner' || x.acts === 'cash');
     const bankSide = strongest.filter((x) => !ownerSide.includes(x));
     const variants = [strongest, ownerSide, ...bankSide.map((x) => [...ownerSide, x]), chosen].filter((v) => v.length);
-    const lifted = { ...o.limits, turnoverCapShare: CEILING_CAP_SHARE, productMaximum: undefined };
     let best: { r: SafeLoan; v: ReadyOption[] } | null = null;
     for (const v of variants) {
       const r = measure(v, lifted, null);
@@ -589,10 +638,88 @@ export function pathToReady(m: Model, pos: Position, o: ReadyOptions): PathToRea
     if (all) capacity.withEverything = all.weakestYearSurplus;
   }
   const ft = chosen.reduce((s, x) => s * x.followThrough, 1);
+  const status0 = reached(now.amount) ? 'ready now' : reached(reach) ? 'ready with changes' : reach > now.amount ? 'partly' : 'not yet';
+
+  // ---- routes for the page: when none reaches the target, the ladder as far as it goes; when the target is met,
+  // the room past it; when no loan is safe even with everything, the gap in cash from trading. Then each route
+  // change by change, and every subset of it, so the reader can see how each change gets the business there.
+  if (detail) {
+    const strongIds = ceiling ? ceiling.ids : [];
+    if (!plans.some((p) => p.kind === 'least effort') && chosen.length) {
+      const r = measure(chosen);
+      plans.unshift({ kind: 'furthest', ids: chosen.map((x) => x.id), reach: r.amount, reaches: reached(r.amount), effort: chosen.reduce((s, x) => s + x.effort, 0), followThrough: round(ft, 3) });
+    }
+    if (ceiling && ceiling.amount > Math.max(reach, target.amount) + SAFE_LOAN_RESOLUTION && status0 !== 'not yet' && status0 !== 'partly') {
+      const xs = strongIds.map((id) => byId.get(id)!).sort((a, b) => b.upTo - a.upTo || a.effort - b.effort);
+      plans.push({ kind: 'past the cap', ids: xs.map((x) => x.id), reach: ceiling.amount, reaches: true, effort: xs.reduce((s, x) => s + x.effort, 0), followThrough: round(xs.reduce((s, x) => s * x.followThrough, 1), 3), capLifted: true });
+    }
+    if (status0 === 'not yet' && strongIds.length) {
+      const xs = strongIds.map((id) => byId.get(id)!);
+      plans.push({ kind: 'turnaround', ids: xs.map((x) => x.id), reach: ceiling?.amount ?? 0, reaches: false, effort: xs.reduce((s, x) => s + x.effort, 0), followThrough: round(xs.reduce((s, x) => s * x.followThrough, 1), 3), capLifted: true });
+    }
+    const capMemo = new Map<string, Capacity | null>();
+    const point = (xs: ReadyOption[], lim: LendingLimits | undefined, stop: number | null): RoutePoint => {
+      const r = measure(xs, lim, stop);
+      const b = build(o.loanTemplate, xs);
+      const key = xs.map((x) => x.id).sort().join('+');
+      if (!capMemo.has(key)) capMemo.set(key, capacityOf(m, b.template, floor, paths, o.bandK, b.levers));
+      const c = capMemo.get(key)!;
+      return { safeLoan: r.amount, limitedBy: r.limitedBy, surplus: c?.weakestYearSurplus ?? 0, roomPerMonth: c?.roomPerMonth ?? 0,
+        loanPerInstalment: c?.loanPerInstalment ?? 0, tenorMonths: b.template.tenorMonths };
+    };
+    const MAX_SHOWN = 5;
+    for (const p of plans) {
+      const lim = p.capLifted ? lifted : o.limits, stop = p.capLifted ? null : target.amount;
+      let xs = p.ids.map((id) => byId.get(id)!);
+      if (p.kind === 'turnaround') {
+        // no loan moves, so the order is by what each change alone adds to cash from trading in the weakest year;
+        // loan-shape changes do not change trading, so they are left out of this route
+        const base = point([], lim, stop).surplus;
+        xs = xs.filter((x) => x.acts !== 'loan shape' && x.acts !== 'existing debt')
+          .map((x) => ({ x, g: point([x], lim, stop).surplus - base })).filter((v) => v.g > 1000)
+          .sort((a, b) => b.g - a.g).slice(0, MAX_SHOWN).map((v) => v.x);
+      } else if (p.kind !== 'furthest') {
+        // the order to do them in: what each adds alone, biggest first (as on the ladder)
+        xs = [...xs].sort((a, b) => (p.capLifted ? b.upTo - a.upTo : b.adds - a.adds) || a.effort - b.effort);
+      }
+      const walkRoute = (ys: ReadyOption[]) => {
+        const start = point([], lim, stop);
+        let prev = start.safeLoan;
+        const build = ys.map((x, i) => {
+          const pt = point(ys.slice(0, i + 1), lim, stop);
+          const st: RouteStep = { ...pt, id: x.id, title: x.title, why: x.why, who: x.who, acts: x.acts, effort: x.effort, followThrough: x.followThrough, adds: pt.safeLoan - prev, alsoLends: x.alsoLends ?? 0 };
+          prev = pt.safeLoan;
+          return st;
+        });
+        return { start, build };
+      };
+      let w = walkRoute(xs);
+      if (p.kind === 'past the cap') {
+        // keep the changes that move it, the biggest five, and walk the route again with only those
+        const keep = new Set(w.build.filter((b) => b.adds > SAFE_LOAN_RESOLUTION).sort((a, b) => b.adds - a.adds).slice(0, MAX_SHOWN).map((b) => b.id));
+        xs = xs.filter((x) => keep.has(x.id));
+        w = walkRoute(xs);
+        p.reach = w.build.length ? w.build[w.build.length - 1]!.safeLoan : w.start.safeLoan;
+      }
+      p.ids = xs.map((x) => x.id);
+      p.effort = xs.reduce((t, x) => t + x.effort, 0);
+      p.followThrough = round(xs.reduce((t, x) => t * x.followThrough, 1), 3);
+      p.start = w.start;
+      p.build = w.build;
+      if (xs.length <= MAX_SHOWN) {
+        p.combos = [];
+        for (let mask = 1; mask < 1 << xs.length; mask++) {
+          const sub = xs.filter((_, i) => mask & (1 << i));
+          const pt = point(sub, lim, stop);
+          p.combos.push({ ids: sub.map((x) => x.id), safeLoan: pt.safeLoan, limitedBy: pt.limitedBy, surplus: pt.surplus });
+        }
+      }
+    }
+  }
   const status: PathToReady['status'] = reached(now.amount) ? 'ready now' : reached(reach) ? 'ready with changes'
     : reach > now.amount ? 'partly' : 'not yet';
   return {
-    target, now, options, steps, plans, frontier, ceiling, capacity, seasonal, reach, limitedBy, levers: built.levers, loan,
+    target, now, open, options, steps, plans, frontier, ceiling, capacity, seasonal, reach, limitedBy, levers: built.levers, loan,
     payoff: built.payoff, alsoLends: built.alsoLends, followThrough: round(ft, 3), status, shortBy: Math.max(0, round(target.amount - reach)),
   };
 }
