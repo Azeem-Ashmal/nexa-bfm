@@ -257,7 +257,7 @@ function runPath(spec: (typeof SPECS)[number], variant: Variant, cutoffIso: stri
   for (const cashCut of CASH_CUTS) {
     const shift = cashCut * Math.max(0, m.cash0);
     const mc = { ...m, cash0: m.cash0 - shift };
-    const p = pathToReady(mc, pos, { paths: PATHS, bandK, loanTemplate: template });
+    const p = pathToReady(mc, pos, { paths: PATHS, bandK, loanTemplate: template, detail: false });
     const existingMoved = p.levers.instalmentDay > 0 && m.patterns.some((x) => x.flow === 'debt' && x.source === 'statements');
     const checked = !p.levers.rentMonthly && !existingMoved;
     const term = termMonths(p.loan);
