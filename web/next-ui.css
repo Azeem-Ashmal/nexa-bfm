@@ -135,14 +135,14 @@
 .meter b.l { transform: none; margin-left: -1px; }
 .g-verdict .title { color: var(--ink); }
 .gs .fig { color: var(--ink); } .gs.watch .fig { color: var(--watch); } .gs.concern .fig { color: var(--concern); }
-.g-side { display: grid; gap: 16px; align-content: start; min-width: 0; }
+.g-side { display: grid; grid-template-rows: 1fr auto; gap: 16px; min-width: 0; }
 .g-side .g-sure { margin: 0; padding: 16px 20px; }
 .g-side .g-sure .line { gap: 10px 12px; }
 .g-side .g-sure .sure-strip { flex: 1 1 100%; max-width: none; order: 3; }
 .g-borrow .why:empty { display: none; }
 
-.g-side { grid-template-rows: auto 1fr; }
-.g-side .g-sure { display: flex; flex-direction: column; justify-content: center; }
+/* the room-to-borrow card takes whatever height the chart beside it asks for; the data-quality card keeps its own height */
+.g-side .g-borrow { align-content: center; }
 
 /* ===== one card system (draft design) =====
    Every card: a title, one "i" in the corner, then figures and shapes. Rows line up; nothing is left floating. */
