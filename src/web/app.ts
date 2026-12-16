@@ -452,10 +452,12 @@ function enter(el: HTMLElement): void {
 function go(to: string): void {
   tab = to;
   if (to !== 'manage' && (!state || stale)) { void load(($('#business') as HTMLSelectElement).value); window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
-  leaveThen(render);
+  if (NEW_UI) { leaveThen(render); return; }
+  render();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
-/** The chosen tab answers at once, the old screen blurs away, and only then does the new one arrive. */
+/** Draft design: the chosen tab answers at once, the old screen blurs away, and only then does the new one arrive. */
 let leaving = 0;
 function leaveThen(show: () => void): void {
   const main = $('#main');
