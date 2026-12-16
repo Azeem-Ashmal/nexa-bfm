@@ -26,6 +26,8 @@
 .odds.good b { color: var(--good); } .odds.watch b { color: var(--watch); } .odds.concern b { color: var(--concern); }
 
 /* cash path, with the timeline's four moments as a strip under it */
+.g-path { display: flex; flex-direction: column; }
+.g-path > .chart { min-height: 236px; }
 .g-row { display: grid; grid-template-columns: minmax(0, 1.9fr) minmax(0, 1fr); gap: 16px; margin-bottom: 16px; align-items: stretch; }
 .g-path .rowhead, .g-help .rowhead, .g-borrow .rowhead { align-items: flex-start; margin-bottom: 6px; }
 .g-stops { list-style: none; margin: 10px 0 0; padding: 12px 0 0; border-top: 1px solid var(--line2); display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 6px 16px; }

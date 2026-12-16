@@ -311,6 +311,8 @@ export function tidy(root: HTMLElement): void {
     t.insertAdjacentHTML('beforeend', ` ${infoDot(plain(t), plain(why))}`);
     why.remove();
   });
+  // the cash chart beside the two side cards takes the height they set
+  root.querySelectorAll<HTMLElement>('.g-path > .chart:not(.fill)').forEach((ch) => { ch.classList.add('fill'); ch.style.maxHeight = `${Math.round(Number(ch.dataset.h || 240) * 1.9)}px`; });
   root.querySelectorAll<HTMLElement>(`${ROWS}:not([data-rowed])`).forEach((row) => {
     row.dataset.rowed = '1';
     const cards = Array.from(row.children) as HTMLElement[];
