@@ -24,7 +24,7 @@ const plain = process.argv.includes('--http') || process.env.HTTP_ONLY === '1';
 const host = process.env.HOST ?? 'localhost';
 const port = Number(process.env.PORT ?? (asSite ? 5181 : 5180));
 const prefix = '/nexa-bfm';
-const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml' };
+const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
 
 const resolve = (path) => {
   if (asSite) {
