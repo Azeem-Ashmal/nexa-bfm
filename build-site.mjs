@@ -15,8 +15,8 @@ await cp(join(root, 'web', 'index.html'), join(site, 'index.html'));
 await cp(join(root, 'web', 'app.css'), join(site, 'web', 'app.css'));
 await cp(join(root, 'web', 'polish.css'), join(site, 'web', 'polish.css'));
 await cp(join(root, 'web', 'next-ui.css'), join(site, 'web', 'next-ui.css')); // the draft design's styles, requested only with ?ui=new
-await cp(join(root, 'web', 'looks.css'), join(site, 'web', 'looks.css')); // the design previews, requested only with ?look=bright|glass|mono
-await cp(join(root, 'web', 'fonts'), join(site, 'web', 'fonts'), { recursive: true }); // their two fonts and licences
+await cp(join(root, 'web', 'looks.css'), join(site, 'web', 'looks.css')); // the Bright and Glass looks, requested only once one is shown
+await cp(join(root, 'web', 'fonts'), join(site, 'web', 'fonts'), { recursive: true }); // their font and its licence
 for (const d of ['web', 'engine']) await cp(join(root, 'dist', d), join(site, 'dist', d), { recursive: true, filter: noMaps });
 await cp(join(root, 'data'), join(site, 'data'), { recursive: true, filter: (src) => !/\.(csv|txt)$/.test(src) });
 // Start fetching the page's modules and its first data file straight away, instead of discovering them one import at a time.

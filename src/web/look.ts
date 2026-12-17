@@ -1,38 +1,47 @@
 /**
- * Design previews, shown only when the address carries ?look=bright, ?look=glass or ?look=mono.
- * Each look restyles the same screens with the same figures; nothing here runs without the flag,
- * and the classic page never requests the stylesheet or the fonts.
+ * Looks: the same screens and figures in another style, chosen from the switch in the header.
  *
- *   bright: light page, bold coloured figure tiles, a dark pill that slides between tabs
- *   glass:  dark teal page with frosted cards and soft light
- *   mono:   warm grey and black, quiet and spare
+ *   classic: the page as it has always been (the default)
+ *   bright:  light page, bold coloured figure tiles, a dark pill that slides between tabs
+ *   glass:   dark teal page with frosted cards and soft light
  *
- * A small switcher in the corner flips between them (and back to the classic page), a toast says what has just
- * loaded, and an optional soft click plays on tab changes. Sound is off until someone turns it on.
+ * The choice is remembered in this browser. A look can also be asked for in the address (?look=glass or #glass)
+ * or by a <meta name="bfm-look"> on a copy of the page. The looks' stylesheet and fonts are requested only once
+ * a look other than classic is shown, so the classic page loads nothing extra.
+ * With a look on, a toast says what has just loaded, and an optional soft click plays on tab changes (off until turned on).
  */
 
-export const LOOKS = ['bright', 'glass', 'mono'] as const;
+export const LOOKS = ['bright', 'glass'] as const;
 export type Look = (typeof LOOKS)[number];
+const isLook = (x: unknown): x is Look => LOOKS.includes(x as Look);
 
-// a look can be asked for as ?look=glass, as #glass (where a host passes no query), or by a <meta name="bfm-look"> on a preview copy of the page
-const asked = /[?&]look=(bright|glass|mono)(?:&|$|#)/.exec(location.search)?.[1]
-  ?? /^#(bright|glass|mono)$/.exec(location.hash)?.[1]
-  ?? document.querySelector<HTMLMetaElement>('meta[name=bfm-look]')?.content;
+let saved: string | null = null;
+try { saved = localStorage.getItem('bfm.look'); } catch { /* ignore */ }
+const asked = /[?&]look=([a-z]+)(?:&|$|#)/.exec(location.search)?.[1]
+  ?? /^#([a-z]+)$/.exec(location.hash)?.[1]
+  ?? document.querySelector<HTMLMetaElement>('meta[name=bfm-look]')?.content
+  ?? saved;
 /** The look the page opened with, or null for the classic page. */
-export const LOOK: Look | null = LOOKS.includes(asked as Look) ? (asked as Look) : null;
-/** The look on screen now: the switcher changes it without a reload. */
+export const LOOK: Look | null = isLook(asked) ? asked : null;
+/** The look on screen now: the switch changes it without a reload. */
 let current: Look | null = LOOK;
 
-/** The previews' stylesheet, requested only when a look is asked for. start() waits for it, so the first screen never appears unstyled. */
-export const lookReady: Promise<void> = LOOK
-  ? new Promise((done) => {
-    document.documentElement.dataset.look = LOOK;
+let sheet: Promise<void> | null = null;
+/** Fetch the looks' stylesheet once; resolves when it has arrived (or failed, so the page is never held up). */
+function loadSheet(): Promise<void> {
+  sheet ??= new Promise((done) => {
     const l = document.createElement('link');
     l.rel = 'stylesheet';
     l.href = 'web/looks.css';
     l.onload = l.onerror = () => done();
     document.head.append(l);
-  })
+  });
+  return sheet;
+}
+
+/** start() waits for this, so a page that opens in a look never appears unstyled first. */
+export const lookReady: Promise<void> = LOOK
+  ? (document.documentElement.dataset.look = LOOK, loadSheet())
   : Promise.resolve();
 
 /** Keep the look when the address is rewritten (choosing another business). */
@@ -61,10 +70,11 @@ const tick = () => { if (soundOn) tone(1320, 0, 0.06, 0.035); };
 /** Two rising notes: a business has finished loading. */
 const chime = () => { if (soundOn) { tone(660, 0, 0.18, 0.04); tone(990, 0.07, 0.22, 0.03); } };
 
-// ---------- toast: what has just loaded, at the bottom of the screen
+// ---------- toast: what has just loaded, at the bottom of the screen (only with a look on)
 let toastEl: HTMLElement | null = null;
 let toastTimer = 0;
 function toast(text: string): void {
+  if (!current) return;
   if (!toastEl) {
     toastEl = document.createElement('div');
     toastEl.className = 'look-toast';
@@ -85,45 +95,48 @@ const greeting = (): string => {
   return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
 };
 
-/** Put the switcher on the page and start the small touches. Does nothing on the classic page except offer the switcher behind ?look. */
+/** Show a look (or the classic page for null), keep the choice, and keep the address in step. */
+async function show(l: Look | null, sw: HTMLElement): Promise<void> {
+  if (l === current) return;
+  current = l;
+  try { if (l) localStorage.setItem('bfm.look', l); else localStorage.removeItem('bfm.look'); } catch { /* ignore */ }
+  sw.querySelectorAll('button[data-l]').forEach((x) => x.setAttribute('aria-pressed', String((x as HTMLElement).dataset.l === (l ?? ''))));
+  if (l) await loadSheet();
+  const root = document.documentElement;
+  root.classList.add('look-swap');
+  window.setTimeout(() => {
+    if (l) root.dataset.look = l; else delete root.dataset.look;
+    // the tab pill and the charts measure themselves, so let them measure again in the new type
+    window.dispatchEvent(new Event('resize'));
+    const q = new URLSearchParams(location.search);
+    if (l) q.set('look', l); else q.delete('look');
+    try { history.replaceState(null, '', `${q.toString() ? `?${q}` : location.pathname}`); } catch { /* ignore */ }
+    requestAnimationFrame(() => root.classList.remove('look-swap'));
+    tick();
+  }, 160);
+}
+
+/** Put the switch in the header and start the small touches. */
 export function startLook(): void {
-  if (!LOOK) return;
   document.documentElement.style.setProperty('--greet', `"${greeting()}"`);
 
-  // the switcher: Classic · Bright · Glass · Mono, and the sound. It changes the look in place, with no reload.
-  const sw = document.createElement('nav');
+  const sw = document.createElement('div');
   sw.className = 'look-switch';
-  sw.setAttribute('aria-label', 'Design preview');
-  const names: [string, Look | null][] = [['Classic', null], ['Bright', 'bright'], ['Glass', 'glass'], ['Mono', 'mono']];
-  sw.innerHTML = `<span class="ls-h">Preview</span>`
-    + names.map(([name, l]) => `<button type="button" data-l="${l ?? ''}" aria-pressed="${l === current}">${name}</button>`).join('')
-    + `<button type="button" class="ls-sound" aria-pressed="${soundOn}" title="Soft sounds on tab changes">${soundOn ? 'Sound on' : 'Sound off'}</button>`;
-  document.body.append(sw);
-  sw.querySelectorAll<HTMLButtonElement>('button[data-l]').forEach((b) => b.addEventListener('click', () => {
-    const l = (b.dataset.l || null) as Look | null;
-    if (l === current) return;
-    current = l;
-    const root = document.documentElement;
-    root.classList.add('look-swap');
-    window.setTimeout(() => {
-      if (l) root.dataset.look = l; else delete root.dataset.look;
-      sw.querySelectorAll('button[data-l]').forEach((x) => x.setAttribute('aria-pressed', String((x as HTMLElement).dataset.l === (l ?? ''))));
-      // the tab pill and the charts measure themselves, so let them measure again in the new type
-      window.dispatchEvent(new Event('resize'));
-      const q = new URLSearchParams(location.search);
-      if (l) q.set('look', l); else q.delete('look');
-      try { history.replaceState(null, '', `${q.toString() ? `?${q}` : location.pathname}${l && location.hash ? `#${l}` : ''}`); } catch { /* ignore */ }
-      requestAnimationFrame(() => root.classList.remove('look-swap'));
-      tick();
-    }, 180);
-  }));
+  sw.setAttribute('role', 'group');
+  sw.setAttribute('aria-label', 'Look');
+  const names: [string, Look | null][] = [['Classic', null], ['Bright', 'bright'], ['Glass', 'glass']];
+  sw.innerHTML = names.map(([name, l]) => `<button type="button" data-l="${l ?? ''}" aria-pressed="${l === current}">${name}</button>`).join('')
+    + `<button type="button" class="ls-sound" aria-pressed="${soundOn}" aria-label="Soft sounds" title="Soft sounds on tab changes"><svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8h3l4-3.5v11l-4-3.5h-3z"/><path class="w" d="M13.5 7.5a3.5 3.5 0 010 5M15.5 5.5a6.3 6.3 0 010 9"/><path class="x" d="M13.5 8l4 4M17.5 8l-4 4"/></svg></button>`;
+  const top = document.querySelector('.top');
+  (top ?? document.body).append(sw);
+  sw.querySelectorAll<HTMLButtonElement>('button[data-l]').forEach((b) => b.addEventListener('click', () => { void show((b.dataset.l || null) as Look | null, sw); }));
+
   const btn = sw.querySelector<HTMLButtonElement>('.ls-sound')!;
   btn.addEventListener('click', () => {
     soundOn = !soundOn;
     try { localStorage.setItem('bfm.sound', soundOn ? 'on' : 'off'); } catch { /* ignore */ }
     if (soundOn && !ctx) ctx = new AudioContext();
     btn.setAttribute('aria-pressed', String(soundOn));
-    btn.textContent = soundOn ? 'Sound on' : 'Sound off';
     chime();
   });
   // a browser lets sound start only after a click, so the context is made on the first one
