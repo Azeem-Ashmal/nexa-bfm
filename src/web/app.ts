@@ -13,6 +13,7 @@ import { dataOf, getBusiness, listBusinesses } from './store.js';
 import { renderManage, showManage, type Hooks, type MockEntry } from './manage.js';
 import { stage, drawIn } from './motion.js';
 import { NEW_UI, styleReady, tidy, watchLayout, infoDot, glanceTop, sureNew, signalsNew, cushionMeter, coverMeter, shortenLeads, tipSplit, spark, calm, deltas } from './next-ui.js';
+import { lookReady, lookParam, startLook } from './look.js';
 
 // ---------- formatting
 const nf = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
@@ -1645,7 +1646,7 @@ function wireTips(): void {
 }
 
 /** The address for a business: the draft design flag, if it is on, rides along. */
-const urlFor = (id: string) => `?b=${id}${NEW_UI ? '&ui=new' : ''}`;
+const urlFor = (id: string) => `?b=${id}${NEW_UI ? '&ui=new' : ''}${lookParam()}`;
 
 // ---------- start
 async function start(): Promise<void> {
@@ -1655,7 +1656,8 @@ async function start(): Promise<void> {
   const sel = $('#business') as HTMLSelectElement;
   let last: string | null = null;
   try { last = localStorage.getItem('bfm.last'); } catch { /* ignore */ }
-  await styleReady;
+  await Promise.all([styleReady, lookReady]);
+  startLook();
   const first = await buildPicker(new URLSearchParams(location.search).get('b')?.split('?')[0] ?? last ?? mocks[0]!.id);
   sel.addEventListener('change', () => {
     history.replaceState(null, '', urlFor(sel.value));
