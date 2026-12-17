@@ -46,12 +46,11 @@
 .look-switch { position: fixed; z-index: 60; right: 16px; bottom: 16px; display: flex; align-items: center; gap: 2px; padding: 4px; border-radius: 999px; font: 500 12.5px/1 var(--font, system-ui);
   background: rgba(20, 20, 22, .86); color: #fff; backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); box-shadow: 0 10px 30px rgba(0, 0, 0, .25); }
 .look-switch .ls-h { padding: 0 8px 0 10px; color: rgba(255, 255, 255, .55); }
-.look-switch a, .look-switch button { all: unset; cursor: pointer; padding: 7px 11px; border-radius: 999px; color: rgba(255, 255, 255, .8); transition: background .2s, color .2s; }
-.look-switch a:hover, .look-switch button:hover { background: rgba(255, 255, 255, .12); color: #fff; }
-.look-switch a.on { background: #fff; color: #111; }
+.look-switch button { all: unset; cursor: pointer; padding: 7px 11px; border-radius: 999px; color: rgba(255, 255, 255, .8); transition: background .2s, color .2s; }
+.look-switch button:hover { background: rgba(255, 255, 255, .12); color: #fff; }
 .look-switch .ls-sound { border-left: 1px solid rgba(255, 255, 255, .15); border-radius: 0 999px 999px 0; margin-left: 4px; }
 .look-switch .ls-sound[aria-pressed=true] { color: #9ff0b8; }
-.look-switch a:focus-visible, .look-switch button:focus-visible { outline: 2px solid #fff; }
+.look-switch button:focus-visible { outline: 2px solid #fff; }
 
 /* the toast: what has just loaded */
 .look-toast { position: fixed; z-index: 55; left: 50%; bottom: 24px; display: flex; align-items: center; gap: 10px; padding: 12px 18px; border-radius: 999px; font: 500 13.5px/1.2 var(--font, system-ui);
@@ -205,8 +204,12 @@
 [data-look=mono] [style*="#c8a24a"] { background: #b89a52 !important; }
 [data-look=glass] .verdict.risky { background: rgba(255, 122, 114, .18); border-color: rgba(255, 122, 114, .4); }
 [data-look=glass] .verdict.tight { background: rgba(245, 183, 92, .17); border-color: rgba(245, 183, 92, .4); }
-.look-switch a, .look-switch button { white-space: nowrap; }
+.look-switch button { white-space: nowrap; }
 @media (max-width: 900px) {
   [data-look] .picker select { min-width: 190px; }
-  .look-switch a, .look-switch button { padding: 7px 9px; }
+  .look-switch button { padding: 7px 9px; }
 }
+/* switching looks in place: a quick soft blur over the swap */
+html.look-swap body { filter: blur(6px); opacity: .6; }
+body { transition: filter .18s ease, opacity .18s ease; }
+.look-switch button[aria-pressed=true]:not(.ls-sound) { background: #fff; color: #111; }

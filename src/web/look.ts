@@ -14,9 +14,14 @@
 export const LOOKS = ['bright', 'glass', 'mono'] as const;
 export type Look = (typeof LOOKS)[number];
 
-const asked = /[?&]look=(bright|glass|mono)(?:&|$|#)/.exec(location.search)?.[1];
-/** The look in the address, or null for the classic page. */
-export const LOOK: Look | null = (asked as Look | undefined) ?? null;
+// a look can be asked for as ?look=glass, as #glass (where a host passes no query), or by a <meta name="bfm-look"> on a preview copy of the page
+const asked = /[?&]look=(bright|glass|mono)(?:&|$|#)/.exec(location.search)?.[1]
+  ?? /^#(bright|glass|mono)$/.exec(location.hash)?.[1]
+  ?? document.querySelector<HTMLMetaElement>('meta[name=bfm-look]')?.content;
+/** The look the page opened with, or null for the classic page. */
+export const LOOK: Look | null = LOOKS.includes(asked as Look) ? (asked as Look) : null;
+/** The look on screen now: the switcher changes it without a reload. */
+let current: Look | null = LOOK;
 
 /** The previews' stylesheet, requested only when a look is asked for. start() waits for it, so the first screen never appears unstyled. */
 export const lookReady: Promise<void> = LOOK
@@ -31,7 +36,7 @@ export const lookReady: Promise<void> = LOOK
   : Promise.resolve();
 
 /** Keep the look when the address is rewritten (choosing another business). */
-export const lookParam = (): string => (LOOK ? `&look=${LOOK}` : '');
+export const lookParam = (): string => (current ? `&look=${current}` : '');
 
 // ---------- sound: two soft sine notes, made in the browser, no files
 let ctx: AudioContext | null = null;
@@ -85,17 +90,33 @@ export function startLook(): void {
   if (!LOOK) return;
   document.documentElement.style.setProperty('--greet', `"${greeting()}"`);
 
-  // the switcher: Classic · Bright · Glass · Mono, and the sound
-  const here = new URLSearchParams(location.search).get('b')?.split('?')[0];
-  const link = (look: Look | null) => `?${here ? `b=${encodeURIComponent(here)}&` : ''}${look ? `look=${look}` : ''}`.replace(/[?&]$/, '') || '?';
+  // the switcher: Classic · Bright · Glass · Mono, and the sound. It changes the look in place, with no reload.
   const sw = document.createElement('nav');
   sw.className = 'look-switch';
   sw.setAttribute('aria-label', 'Design preview');
+  const names: [string, Look | null][] = [['Classic', null], ['Bright', 'bright'], ['Glass', 'glass'], ['Mono', 'mono']];
   sw.innerHTML = `<span class="ls-h">Preview</span>`
-    + [['Classic', null], ['Bright', 'bright'], ['Glass', 'glass'], ['Mono', 'mono']].map(([name, l]) =>
-      `<a href="${link(l as Look | null)}"${l === LOOK ? ' class="on" aria-current="page"' : ''}>${name}</a>`).join('')
+    + names.map(([name, l]) => `<button type="button" data-l="${l ?? ''}" aria-pressed="${l === current}">${name}</button>`).join('')
     + `<button type="button" class="ls-sound" aria-pressed="${soundOn}" title="Soft sounds on tab changes">${soundOn ? 'Sound on' : 'Sound off'}</button>`;
   document.body.append(sw);
+  sw.querySelectorAll<HTMLButtonElement>('button[data-l]').forEach((b) => b.addEventListener('click', () => {
+    const l = (b.dataset.l || null) as Look | null;
+    if (l === current) return;
+    current = l;
+    const root = document.documentElement;
+    root.classList.add('look-swap');
+    window.setTimeout(() => {
+      if (l) root.dataset.look = l; else delete root.dataset.look;
+      sw.querySelectorAll('button[data-l]').forEach((x) => x.setAttribute('aria-pressed', String((x as HTMLElement).dataset.l === (l ?? ''))));
+      // the tab pill and the charts measure themselves, so let them measure again in the new type
+      window.dispatchEvent(new Event('resize'));
+      const q = new URLSearchParams(location.search);
+      if (l) q.set('look', l); else q.delete('look');
+      try { history.replaceState(null, '', `${q.toString() ? `?${q}` : location.pathname}${l && location.hash ? `#${l}` : ''}`); } catch { /* ignore */ }
+      requestAnimationFrame(() => root.classList.remove('look-swap'));
+      tick();
+    }, 180);
+  }));
   const btn = sw.querySelector<HTMLButtonElement>('.ls-sound')!;
   btn.addEventListener('click', () => {
     soundOn = !soundOn;
