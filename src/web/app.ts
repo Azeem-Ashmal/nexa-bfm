@@ -5,7 +5,7 @@
 import {
   asKnownOn, CREDIT_DEFAULTS,
   type Explanation,
-  type Analysis, type CreditView, type CustomerData, type LoanAssessment, type LoanScenario, type LoanUse, type MatchedSchedule, type SafeLoan,
+  type AffordInput, type AffordResult, type Analysis, type CreditView, type CustomerData, type LoanAssessment, type LoanScenario, type LoanUse, type MatchedSchedule, type SafeLoan,
 } from '../engine/index.js';
 import { Computer, NEED_DATA, type LenderResult, type LoadResult, type Request } from './compute.js';
 import { toDay, formatMonth } from '../engine/dates.js';
@@ -14,6 +14,7 @@ import { renderManage, showManage, type Hooks, type MockEntry } from './manage.j
 import { stage, drawIn } from './motion.js';
 import { NEW_UI, styleReady, tidy, watchLayout, infoDot, glanceTop, sureNew, signalsNew, cushionMeter, coverMeter, shortenLeads, tipSplit, spark, calm, deltas } from './next-ui.js';
 import { lookReady, lookParam, startLook } from './look.js';
+import { affordCard, affordResult, billsCard, noteCard, payersCard, planIsEmpty, readAfford, wireBills, wireNote } from './owner-ui.js';
 
 // ---------- formatting
 const nf = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
@@ -253,7 +254,11 @@ function warm(s: State): void {
 }
 
 // ---------- state
-interface State { data: CustomerData; a: Analysis; review: LoadResult['review']; loan: LoanScenario; assessed: LoanAssessment | null; cache?: Map<string, Promise<unknown>> }
+interface State {
+  data: CustomerData; a: Analysis; review: LoadResult['review']; loan: LoanScenario; assessed: LoanAssessment | null; cache?: Map<string, Promise<unknown>>;
+  /** What the owner has switched on in "Can I afford it?", and its result once worked out. */
+  plan?: AffordInput; afforded?: AffordResult | null;
+}
 let state: State | null = null;
 let tab = 'stand';
 
@@ -510,6 +515,8 @@ function render(): void {
   fill($('#main'), views[tab]!());
   if (tab === 'loan') wireLoan();
   if (tab === 'lender') wireLender();
+  if (tab === 'weeks') { wireAfford(); wireBills(); }
+  if (tab === 'stand') wireNote(a);
 }
 
 // ---------- Where you stand
@@ -584,6 +591,7 @@ function viewStand(): string {
   return `
   <h2>Where ${esc(a.name)} stands today</h2>
   ${NEW_UI ? (glanceTop(a, briefHtml(a), sureNew(a, (pl) => a.brief.points.filter((x) => x.place === pl))) ?? briefHtml(a)) : briefHtml(a)}
+  ${noteCard(a)}
   <p class="lead">The detail behind it, read from the bank statements, VAT returns and credit report held in Nexa. Averages are over the last full months held; a month with no statement is left out, never counted as zero.</p>
   <div class="grid kpis">
     ${kpi('Cash in the bank now', sar(p.cash), p.overdraftLimit ? `overdraft limit ${sar(p.overdraftLimit)}` : 'no overdraft', p.cash < 0 ? 'concern' : '', src.cash, spark((a.forecast?.history ?? []).slice(-12).map((h) => h.balance), p.cash < 0 ? 'concern' : 'good'))}
@@ -594,6 +602,7 @@ function viewStand(): string {
     ${kpi('Debt cover', times(p.debt.cover), p.debt.serviceMonthly ? `${sar(p.debt.serviceMonthly)} a month to lenders` : 'no loan payments', sig('cover'), src.cover, coverMeter(p.debt.cover, coverFloor(), sig('cover') as 'good' | 'watch' | 'concern'))}
   </div>
   ${nowAndExpected(a)}
+  ${payersCard(a)}
   ${NEW_UI ? standRows(a, held) : standRowsClassic(a, held)}`;
 }
 
@@ -976,11 +985,6 @@ function lenderResult(c: CreditView, ms: MatchedSchedule | null): string {
 function viewWeeks(): string {
   const { a } = state!;
   const f = a.forecast!;
-  const limit = -f.overdraftLimit;
-  const rules: ChartOpts['rules'] = [{ value: 0, label: 'zero', tone: 'zero' }];
-  if (f.overdraftLimit) rules.push({ value: limit, label: 'overdraft limit', tone: 'limit' });
-  rules.push({ value: f.safetyLine, label: 'one week of outgoings', tone: 'safety' });
-  const big = f.payments.filter((p) => p.amount >= f.safetyLine * 0.25).slice(0, 14);
   const sim = SRC.sim(1500);
   const flows: [string, string][] = [['Cash today', sar(a.position.cash)], ['+ Money in from sales', sar(f.breakdown.moneyIn)], ['− Suppliers', sar(f.breakdown.suppliers)],
     ['− Known payments', sar(f.breakdown.knownPayments)], ['− VAT', sar(f.breakdown.vat)], ['− Other spending', sar(f.breakdown.other)]];
@@ -1005,13 +1009,9 @@ function viewWeeks(): string {
     ${kpi(f.overdraftLimit ? 'Chance of passing the overdraft limit' : 'Chance of dropping under one week of outgoings',
       chance(f.overdraftLimit ? f.probBeyondLimit : f.probBelowSafety), 'at any point in 13 weeks', (f.overdraftLimit ? f.probBeyondLimit : f.probBelowSafety) > 0.1 ? 'concern' : 'good', src.trouble)}
   </div>
-  <div class="card">
-    <h3>Cash in the bank, week by week</h3>
-    ${bandChart({ labels: f.weeks.map((w) => day(w.weekStart)), p10: f.weeks.map((w) => w.p10), p50: f.weeks.map((w) => w.p50), p90: f.weeks.map((w) => w.p90) },
-      { past: { labels: f.history.map((h) => day(h.weekStart)), values: f.history.map((h) => h.balance) }, rules })}
-    ${legend([['var(--ink)', 'Actual (last 12 weeks)'], ['var(--accent)', 'Most likely'], ['var(--band)', 'Range of 8 in 10 outcomes']])}
-  </div>
-  <div class="grid half" style="margin-top:14px">
+  <div class="card" id="weeks-chart">${weeksChart()}</div>
+  ${affordCard(a, state!.plan ?? {})}
+  <div class="grid half start" style="margin-top:14px">
     <div class="card">
       <h3>How bad could it get?</h3>
       <table>
@@ -1032,13 +1032,59 @@ function viewWeeks(): string {
         <tr><td>VAT</td><td>−${num(f.breakdown.vat)}</td></tr>
         <tr><td>Other spending</td><td>−${num(f.breakdown.other)}</td></tr>
       </table>
-      <h3 style="margin-top:14px">Larger payments already known</h3>
-      <table><tr><th>Date</th><th class="l">What</th><th>Amount</th></tr>
-      ${big.map((p) => `<tr><td>${day(p.date)}</td><td class="l">${esc(p.what)}</td><td>${num(p.amount)}</td></tr>`).join('') || '<tr><td colspan="3">None large</td></tr>'}</table>
-      ${f.vat.length ? `<h3 style="margin-top:14px">VAT coming due</h3><table><tr><th>Period to</th><th>Due</th><th>Likely</th><th>Range</th></tr>
-      ${f.vat.map((v) => `<tr><td>${day(v.periodEnd)}</td><td>${day(v.due)}</td><td>${num(v.p50)}</td><td>${num(v.p10)}–${num(v.p90)}${v.filed ? '' : ' (period still open)'}</td></tr>`).join('')}</table>` : ''}
     </div>
-  </div>`;
+  </div>
+  ${billsCard(a)}`;
+}
+
+/** The week-by-week chart, with the "Can I afford it?" plan drawn over it as a dashed line when one is on. */
+function weeksChart(): string {
+  const { a, plan, afforded } = state!;
+  const f = a.forecast!;
+  const rules: ChartOpts['rules'] = [{ value: 0, label: 'zero', tone: 'zero' }];
+  if (f.overdraftLimit) rules.push({ value: -f.overdraftLimit, label: 'overdraft limit', tone: 'limit' });
+  rules.push({ value: f.safetyLine, label: 'one week of outgoings', tone: 'safety' });
+  const withPlan = afforded && plan && !planIsEmpty(plan) ? afforded : null;
+  return `<h3>Cash in the bank, week by week</h3>
+    ${bandChart({ labels: f.weeks.map((w) => day(w.weekStart)), p10: f.weeks.map((w) => w.p10), p50: f.weeks.map((w) => w.p50), p90: f.weeks.map((w) => w.p90) },
+      { past: { labels: f.history.map((h) => day(h.weekStart)), values: f.history.map((h) => h.balance) }, rules, ...(withPlan ? { compare: { p50: withPlan.p50, label: 'with your plan' } } : {}) })}
+    ${legend([['var(--ink)', 'Actual (last 12 weeks)'], ['var(--accent)', 'Most likely'], ['var(--band)', 'Range of 8 in 10 outcomes'], ...(withPlan ? [['var(--alt)', 'With your plan (most likely)'] as [string, string]] : [])])}`;
+}
+
+let affordRun = 0;
+/** "Can I afford it?": run the plan whenever a switch or an amount changes, then redraw the chart with it. */
+function wireAfford(): void {
+  const s = state!;
+  const out = document.querySelector<HTMLElement>('#af-out');
+  if (!out) return;
+  const redrawChart = () => { const c = document.querySelector<HTMLElement>('#weeks-chart'); if (c) c.innerHTML = weeksChart(); };
+  const show = () => {
+    const plan = s.plan ?? {};
+    if (planIsEmpty(plan)) { out.innerHTML = '<p class="small" style="margin:4px 0 0">Switch something on to see what it does to the next 13 weeks.</p>'; return; }
+    if (s.afforded) fill(out, affordResult(s.a, plan, s.afforded));
+  };
+  let timer = 0;
+  const run = () => {
+    s.plan = readAfford();
+    s.afforded = null;
+    const mine = ++affordRun;
+    if (planIsEmpty(s.plan)) { show(); redrawChart(); return; }
+    out.innerHTML = '<p class="busy">Running your plan…</p>';
+    void cached<AffordResult>(s, { kind: 'afford', plan: s.plan, bandK: s.a.bandK }).then((r) => {
+      if (mine !== affordRun || state !== s || tab !== 'weeks') return;
+      s.afforded = r;
+      show();
+      redrawChart();
+    }).catch((e: Error) => { if (mine === affordRun && state === s) out.innerHTML = `<p class="concern" style="margin:0">${esc(e.message)}</p>`; });
+  };
+  const soon = () => { window.clearTimeout(timer); timer = window.setTimeout(run, 300); };
+  document.querySelectorAll<HTMLInputElement>('#afford .af-tg').forEach((el) => el.addEventListener('change', run));
+  document.querySelectorAll<HTMLInputElement>('#afford .af-v').forEach((el) => {
+    el.addEventListener('input', soon);
+    // typing an amount means the owner wants it on
+    el.addEventListener('focus', () => { const tg = el.closest('.af-opt')?.querySelector<HTMLInputElement>('.af-tg'); if (tg && !tg.checked) { tg.checked = true; run(); } });
+  });
+  if (s.plan && !planIsEmpty(s.plan) && !s.afforded) run(); else show();
 }
 
 // ---------- Taking a loan

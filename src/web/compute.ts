@@ -4,8 +4,8 @@
  * The same code either way: the figures do not depend on where they were worked out.
  */
 import {
-  analyse, asKnownOn, assessLoan, buildModel, creditView, defaultAsOf, explainDefault, matchedSchedule, maxSafeLoan, reviewAdvice,
-  type Analysis, type CreditView, type CustomerData, type Explanation, type LoanScenario, type MatchedSchedule, type Model, type SafeLoan,
+  afford, analyse, asKnownOn, assessLoan, buildModel, creditView, defaultAsOf, explainDefault, matchedSchedule, maxSafeLoan, reviewAdvice,
+  type AffordInput, type AffordResult, type Analysis, type CreditView, type CustomerData, type Explanation, type LoanScenario, type MatchedSchedule, type Model, type SafeLoan,
 } from '../engine/index.js';
 import { toDay } from '../engine/dates.js';
 
@@ -13,11 +13,15 @@ type ReviewResult = ReturnType<typeof reviewAdvice>;
 type Limits = { turnoverCapShare: number; debtCoverFloor: number; productMaximum: number | undefined };
 type Credit = { lgd: number; costOfFunds: number };
 
+/** Futures run for the page's forecast. */
+export const FORECAST_PATHS = 1500;
+
 export type Request =
   | { kind: 'load'; key: string; data?: CustomerData; asOf?: string; /** An analysis already worked out for this business at its latest date (made when the site was built). */ ready?: LoadResult }
   | { kind: 'assess'; loan: LoanScenario; bandK: number; debtCoverFloor: number }
   | { kind: 'safe'; loan: LoanScenario; bandK: number; limits: Limits }
-  | { kind: 'lender'; loan: LoanScenario; bandK: number; credit: Credit };
+  | { kind: 'lender'; loan: LoanScenario; bandK: number; credit: Credit }
+  | { kind: 'afford'; plan: AffordInput; bandK: number };
 
 export interface LoadResult { asOf: string; latest: string; a: Analysis; review: ReviewResult }
 export interface LenderResult { cv: CreditView; ms: MatchedSchedule | null; why: Explanation }
@@ -38,6 +42,8 @@ export class Computer {
       case 'load': return this.load(r);
       case 'assess': return assessLoan(this.need().model, r.loan, { paths: 800, bandK: r.bandK, debtCoverFloor: r.debtCoverFloor });
       case 'safe': return maxSafeLoan(this.need().model, r.loan, { paths: 500, bandK: r.bandK, limits: r.limits }) satisfies SafeLoan;
+      // the same number of futures as the page's forecast and the same seed, so "now" matches the figures above it
+      case 'afford': return afford(this.need().model, r.plan, { paths: FORECAST_PATHS, bandK: r.bandK }) satisfies AffordResult;
       case 'lender': {
         const { model } = this.need();
         const cv = creditView(model, r.loan, { paths: 800, bandK: r.bandK, ...r.credit });
@@ -80,7 +86,7 @@ export class Computer {
     }
     // standing on a past date: the model sees only what was known then
     const data = asOf === latest ? raw : asKnownOn(raw, toDay(asOf));
-    const a = analyse(data, asOf, { paths: 1500, planPaths: 400 });
+    const a = analyse(data, asOf, { paths: FORECAST_PATHS, planPaths: 400 });
     const model = buildModel(data, toDay(asOf));
     const now = toDay(asOf);
     const review = a.forecast ? reviewAdvice(data, now - 112, now, { paths: 600, bandK: a.bandK }) : null;

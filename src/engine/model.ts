@@ -284,11 +284,18 @@ export interface ReceiptPattern {
 
 const NAMED_RECEIPTS = new Set(['Transfer in', 'SADAD collection', 'Cheque deposit', 'Government receipt']);
 
+/** A customer who has paid on a rhythm over the last year, however long ago it last paid. */
+export interface PayerRhythm extends ReceiptPattern {
+  /** False when it is so far past its usual date that the forecast no longer expects it. */
+  expected: boolean;
+}
+
 /**
- * Customers who pay in lumps on a rhythm (a retail chain every four weeks, an insurer every month). Their
- * money is forecast as dated receipts, not spread smoothly over every day.
+ * Every customer that paid on a rhythm in the last year (named transfers, SADAD, cheques), including those
+ * now well past their usual date. The forecast keeps only the ones still expected (see detectReceipts); the
+ * owner's view shows them all, so a customer that has gone quiet is named rather than silently dropped.
  */
-export function detectReceipts(h: History, asOf: number): ReceiptPattern[] {
+export function receiptRhythms(h: History, asOf: number): PayerRhythm[] {
   const groups = new Map<string, Map<number, number>>();
   let total = 0;
   for (const l of h.linesBetween(asOf - 365, asOf)) {
@@ -300,20 +307,31 @@ export function detectReceipts(h: History, asOf: number): ReceiptPattern[] {
     g.set(d, (g.get(d) ?? 0) + l.moneyIn);
     groups.set(l.counterparty, g);
   }
-  const out: ReceiptPattern[] = [];
+  const out: PayerRhythm[] = [];
   for (const [payer, g] of groups) {
     const days = [...g.keys()].sort((a, b) => a - b);
     if (days.length < 4) continue;
     const gap = median(days.slice(1).map((d, i) => d - days[i]!));
     if (gap < 5 || gap > 45) continue;
     const last = days[days.length - 1]!;
-    if (asOf - last > 1.6 * gap + 3) continue;
     const amounts = days.slice(-6).map((d) => g.get(d)!);
     const sum = [...g.values()].reduce((s, x) => s + x, 0);
     if (total <= 0 || sum / total < 0.03) continue;
-    out.push({ payer, everyDays: gap, amount: median(amounts), amountSd: clamp(std(amounts.map(Math.log)), 0.05, 0.8), lastDay: last, share: sum / total });
+    out.push({
+      payer, everyDays: gap, amount: median(amounts), amountSd: clamp(std(amounts.map(Math.log)), 0.05, 0.8), lastDay: last, share: sum / total,
+      expected: asOf - last <= 1.6 * gap + 3,
+    });
   }
   return out;
+}
+
+/**
+ * Customers who pay in lumps on a rhythm (a retail chain every four weeks, an insurer every month). Their
+ * money is forecast as dated receipts, not spread smoothly over every day. A customer long past its usual
+ * date is left out: the forecast no longer counts on it.
+ */
+export function detectReceipts(h: History, asOf: number): ReceiptPattern[] {
+  return receiptRhythms(h, asOf).filter((r) => r.expected).map(({ expected: _, ...r }) => r);
 }
 
 /** Today's sales a day: the smooth part plus customers who pay on a rhythm. */
