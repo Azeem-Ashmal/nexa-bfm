@@ -36,6 +36,7 @@ import { structureLoan, type LoanStructure } from './structure.js';
 import { attributeRisk, type RiskAttribution } from './attribution.js';
 import { macroOverlay, type MacroOverlay } from './macro.js';
 import { salesPhase, type SalesPhase } from './quantview.js';
+import { payerDelay, payerStatuses, type PayerDelay, type PayerStatus } from './owner.js';
 
 /** A short fingerprint of the inputs, so a stored result can be tied to exactly the data it came from. */
 export function fingerprint(d: CustomerData): string {
@@ -56,6 +57,7 @@ export { selfCalibrate, type SelfCalibration } from './calibrate.js';
 export { fitChanceCurve, calibrateChance, type ChanceCurve, type ChancePair } from './chance.js';
 export { portfolioRisk, empiricalBayes, type BookLoan, type PortfolioRisk, type EmpiricalBayes } from './portfolio.js';
 export { checkInput, recomputeBalances, type InputCheck, type InputProblem } from './inputcheck.js';
+export { afford, billWeeks, weeklyNote, billLabel, payerStatuses, AFFORD_SAFE, AFFORD_TIGHT, type AffordInput, type AffordResult, type BillWeek, type PayerStatus, type PayerDelay, type WeeklyNote, type NoteLang } from './owner.js';
 export { ownerBrief, JARGON, type OwnerBrief } from './brief.js';
 export { explainDefault, type Explanation, type Reason } from './explain.js';
 export { reviewAdvice, type AdviceReview } from './followup.js';
@@ -154,6 +156,10 @@ export interface Analysis {
   defaultReasons: Explanation | null;
   /** The quant techniques, each read as an insight for the owner or the lender. */
   quant: QuantView | null;
+  /** Customers who pay on a rhythm, biggest first, with when each is next expected and who is late (owner's view). */
+  payers: PayerStatus[] | null;
+  /** The next 13 weeks if the biggest of those customers paid a month late. */
+  payerDelay: PayerDelay | null;
   /** For audit: a fingerprint of the inputs, and every assumption used. */
   audit: AuditTrail;
 }
@@ -268,7 +274,7 @@ export function analyse(input: CustomerData, asOf: ISODate, o: AnalyseOptions = 
   };
   if (pos.dataQuality.grade === 'None' || !check.usable) {
     const partial = { ...base, quant: null, forecast: null, longRun: null, safeLoan: null, plan: null, pathToReady: null, insights: null, nowcast: null, stress: null, expectedVsActual: null, nexaSizingCheck: null,
-      calibration: null, creditNow: null, creditAtSafeLoan: null, seasonalSchedule: null, tripwire: null, defaultReasons: null,
+      calibration: null, creditNow: null, creditAtSafeLoan: null, seasonalSchedule: null, tripwire: null, defaultReasons: null, payers: null, payerDelay: null,
       noForecastReason: check.usable ? 'Fewer than 3 full months of statements are held, so there is no history to project from.'
         : check.problems.filter((p) => p.severity === 'stop').map((p) => p.message).join(' ') };
     return { ...partial, brief: ownerBrief(partial as Analysis) };
@@ -331,7 +337,9 @@ export function analyse(input: CustomerData, asOf: ISODate, o: AnalyseOptions = 
     pos.signals.push({ id: 'phase', title: 'Sales level', status: ph.levelRatio < 0.85 ? 'concern' : 'watch',
       detail: `Sales have moved to a lower level, about ${Math.round((1 - ph.levelRatio) * 100)}% below the usual one once the calendar is taken out (${Math.round(ph.pLow * 100)}% sure). Spells like this have lasted about ${Math.round(ph.spellWeeks)} weeks.` });
   }
-  const full = { ...base, quant, forecast: fc, longRun: lr, safeLoan: safe, plan, pathToReady: ready, insights, noForecastReason: null, nowcast, stress, expectedVsActual: ae, nexaSizingCheck,
+  const payers = payerStatuses(m);
+  const delay = payerDelay(m, fc, { paths, bandK });
+  const full = { ...base, quant, payers: payers.length ? payers : null, payerDelay: delay, forecast: fc, longRun: lr, safeLoan: safe, plan, pathToReady: ready, insights, noForecastReason: null, nowcast, stress, expectedVsActual: ae, nexaSizingCheck,
     calibration, creditNow, creditAtSafeLoan, seasonalSchedule, tripwire, defaultReasons };
   return { ...full, brief: ownerBrief(full as Analysis) };
 }
