@@ -14,7 +14,7 @@ import { renderManage, showManage, type Hooks, type MockEntry } from './manage.j
 import { stage, drawIn } from './motion.js';
 import { NEW_UI, styleReady, tidy, watchLayout, infoDot, glanceTop, sureNew, signalsNew, cushionMeter, coverMeter, shortenLeads, tipSplit, spark, calm, deltas } from './next-ui.js';
 import { lookReady, lookParam, startLook } from './look.js';
-import { affordCard, affordResult, billsCard, noteCard, payersCard, planIsEmpty, readAfford, wireBills, wireNote } from './owner-ui.js';
+import { affordCard, affordResult, billsCard, borrowCard, fold, helpCard, noteCard, payersCard, planIsEmpty, readAfford, thisWeekCard, todayHero, wireBills, wireNote } from './owner-ui.js';
 
 // ---------- formatting
 const nf = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
@@ -46,7 +46,7 @@ const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as
 /** How a figure is worked out: the sum or rule, the inputs with their values, and where the inputs come from. */
 interface Src { how: string; inputs?: [string, string][]; from: string; go?: string }
 const TAB_NAMES: Record<string, string> = {
-  stand: 'Where you stand', weeks: 'Next 13 weeks', loan: 'Taking a loan', long: 'The long run', stress: 'Stress test', lender: "Lender's view", change: 'What to change',
+  stand: 'Today', weeks: 'Next 13 weeks', loan: 'Borrowing', long: 'Longer term', stress: 'Stress test', lender: "Lender's view", change: 'What to change',
 };
 const rowsHtml = (rows: [string, string][]) =>
   rows.length ? `<table class="tip-in">${rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join('')}</table>` : '';
@@ -542,6 +542,18 @@ function briefHtml(a: Analysis): string {
     </li>`).join('');
   const borrow = at('borrow').map((x) => `<p class="tl-borrow">${esc(x.text)}</p>`).join('');
 
+  return `
+  <div class="verdict ${tone} tl-head">${esc(b.headline)}</div>
+  <div class="card tl">
+    <ol class="tl-stops">${stops}</ol>
+    ${borrow}
+  </div>
+  ${sureCard(a)}`;
+}
+
+/** "How sure is this?": which of the last 12 months have a statement, and the gaps that hold the picture back. */
+function sureCard(a: Analysis): string {
+  const at = (place: string) => a.brief.points.filter((x) => x.place === place);
   // how sure: which of the last 12 months have a statement, and the gaps that hold the picture back
   const p = a.position, dq = p.dataQuality;
   const last12 = p.months.slice(-12);
@@ -554,13 +566,7 @@ function briefHtml(a: Analysis): string {
     ? gaps.map((x) => `<li><span class="light ${x.tone ?? 'watch'}" role="img" aria-label="${x.tone === 'concern' ? 'Holds it back most' : 'Worth fixing'}"></span><span>${pointHtml(x)}</span></li>`).join('')
     : `<li><span class="light good" role="img" aria-label="Fine"></span><span>A full year of statements from the main account: nothing is holding the picture back.</span></li>`;
 
-  return `
-  <div class="verdict ${tone} tl-head">${esc(b.headline)}</div>
-  <div class="card tl">
-    <ol class="tl-stops">${stops}</ol>
-    ${borrow}
-  </div>
-  <div class="card sure">
+  return `<div class="card sure">
     <h3>How sure is this?</h3>
     <ol class="sure-strip" aria-label="Statements held for each of the last ${last12.length} months">${cells}</ol>
     <div class="sure-cap">${esc(caption)}</div>
@@ -588,27 +594,43 @@ function viewStand(): string {
     cover: { how: 'Cash from trading ÷ what the business pays lenders each month. Loan payments are those seen on the statements over the last 3 months, plus any instalment the credit report shows that the statements do not.',
       inputs: [['Cash from trading', sar(av.surplusBeforeDebt)], ['Seen on statements', sar(p.debt.seenMonthly)], ...p.debt.unseen.map((u) => [`+ ${u.lender} (credit report only)`, sar(u.instalment)] as [string, string]), ['= To lenders a month', sar(p.debt.serviceMonthly)], ['Cover', times(p.debt.cover)]], from: SRC.bureau, go: 'lender' },
   } satisfies Record<string, Src>;
-  return `
-  <h2>Where ${esc(a.name)} stands today</h2>
-  ${NEW_UI ? (glanceTop(a, briefHtml(a), sureNew(a, (pl) => a.brief.points.filter((x) => x.place === pl))) ?? briefHtml(a)) : briefHtml(a)}
-  ${noteCard(a)}
-  <p class="lead">The detail behind it, read from the bank statements, VAT returns and credit report held in Nexa. Averages are over the last full months held; a month with no statement is left out, never counted as zero.</p>
-  <div class="grid kpis">
+  const kpis = `<div class="grid kpis">
     ${kpi('Cash in the bank now', sar(p.cash), p.overdraftLimit ? `overdraft limit ${sar(p.overdraftLimit)}` : 'no overdraft', p.cash < 0 ? 'concern' : '', src.cash, spark((a.forecast?.history ?? []).slice(-12).map((h) => h.balance), p.cash < 0 ? 'concern' : 'good'))}
     ${kpi('Money in a month', sar(p.average.moneyIn), `trend ${pct(p.trend.change)} · ${esc(p.trend.basis)}`, sig('trend'), src.moneyIn, spark(held.map((r) => r.inflow), (sig('trend') || 'good') as 'good'))}
     ${kpi('Cash margin from trading', pct(p.margins.operating), `after suppliers and running costs`, sig('margin'), src.margin, spark(held.map((r) => (r.inflow ? r.surplusBeforeDebt / r.inflow : 0)), (sig('margin') || 'good') as 'good'))}
     ${kpi('Left after debt and drawings', sar(p.average.freeCash), `a month · ${pct(p.margins.afterDrawings)} of money in`, p.average.freeCash < 0 ? 'concern' : '', src.free, spark(held.map((r) => r.freeCash), p.average.freeCash < 0 ? 'concern' : 'good'))}
     ${kpi('Cash cushion', p.bufferWeeks === null ? '–' : `${p.bufferWeeks.toFixed(1)} weeks`, `of normal outgoings (${sar(p.weeklyOutgoings)} a week)`, sig('buffer'), src.cushion, cushionMeter(p.bufferWeeks, sig('buffer') as 'good' | 'watch' | 'concern'))}
     ${kpi('Debt cover', times(p.debt.cover), p.debt.serviceMonthly ? `${sar(p.debt.serviceMonthly)} a month to lenders` : 'no loan payments', sig('cover'), src.cover, coverMeter(p.debt.cover, coverFloor(), sig('cover') as 'good' | 'watch' | 'concern'))}
-  </div>
+  </div>`;
+  if (!NEW_UI && a.forecast) {
+    // Today, owner first: the answer, this week, what helps and room to borrow; the detail and the checks folded away
+    const e = a.expectedVsActual;
+    const held12 = p.months.slice(-12).filter((r) => r.held).length;
+    return `
+  <h2>${esc(a.name)} today</h2>
+  ${todayHero(a, heroChart(a))}
+  <div class="o-row">${thisWeekCard(a)}${helpCard(a)}${borrowCard(a)}</div>
+  ${payersCard(a)}
+  ${fold('fold-detail', 'The detail behind these numbers', 'Money in and out each month, margins, cushion, debt cover, what the statements say, seasons',
+    `<p class="lead">Read from the bank statements, VAT returns and credit report held in Nexa. Averages are over the last full months held; a month with no statement is left out, never counted as zero.</p>
+    ${kpis}${monthsAndSignals(a, held)}<div style="margin-top:14px">${seasonsCard(a)}</div>`)}
+  ${fold('fold-sure', 'How sure are we?', `Grade ${p.dataQuality.grade} · ${held12} of 12 months held${e ? ` · ${e.status === 'in line' ? 'the last two weeks landed inside the forecast' : e.status === 'below' ? 'the last two weeks came in below the forecast' : 'the last two weeks came in above the forecast'}` : ''}`,
+    `${sureCard(a)}${nowAndExpected(a)}${gradeCard(a)}`)}`;
+  }
+  return `
+  <h2>Where ${esc(a.name)} stands today</h2>
+  ${NEW_UI ? (glanceTop(a, briefHtml(a), sureNew(a, (pl) => a.brief.points.filter((x) => x.place === pl))) ?? briefHtml(a)) : briefHtml(a)}
+  ${noteCard(a)}
+  <p class="lead">The detail behind it, read from the bank statements, VAT returns and credit report held in Nexa. Averages are over the last full months held; a month with no statement is left out, never counted as zero.</p>
+  ${kpis}
   ${nowAndExpected(a)}
   ${payersCard(a)}
   ${NEW_UI ? standRows(a, held) : standRowsClassic(a, held)}`;
 }
 
 /** The lower half of "Where you stand", as the classic design draws it. */
-function standRowsClassic(a: Analysis, held: Analysis['position']['months']): string {
-  const p = a.position, dq = p.dataQuality;
+function monthsAndSignals(a: Analysis, held: Analysis['position']['months']): string {
+  const p = a.position;
   const tone = (s: 'good' | 'watch' | 'concern') => s;
   return `<div class="grid two">
     <div class="card">
@@ -625,21 +647,45 @@ function standRowsClassic(a: Analysis, held: Analysis['position']['months']): st
       <h3>What the statements say</h3>
       <ul class="signals">${p.signals.map((s) => `<li><span><span class="pill ${tone(s.status)}">${s.status === 'good' ? 'Good' : s.status === 'watch' ? 'Watch' : 'Concern'}</span></span><span><span class="t">${esc(s.title)}</span><br><span class="d">${esc(s.detail)}</span></span></li>`).join('')}</ul>
     </div>
-  </div>
-  <div class="grid half" style="margin-top:14px">
-    <div class="card">
+  </div>`;
+}
+
+/** How sure the figures are: the data grade, the reasons for it and the input checks. */
+function gradeCard(a: Analysis): string {
+  const dq = a.position.dataQuality;
+  return `<div class="card">
       <h3>How sure the figures are — grade ${dq.grade}</h3>
       <ul class="small" style="margin:0;padding-left:18px">${dq.reasons.map((r) => `<li>${esc(r)}</li>`).join('') || '<li>Every month held in full, on the account the business trades through.</li>'}</ul>
       ${dq.bandWidening > 1 ? `<p class="small">Forecast ranges are drawn ${Math.round((dq.bandWidening - 1) * 100)}% wider because of this.</p>` : ''}
       <p class="small"><b>Input checks</b> (${num(a.audit.inputCheck.linesUsed)} of ${num(a.audit.inputCheck.linesIn)} lines used):</p>
       <ul class="small" style="margin:0;padding-left:18px">${a.audit.inputCheck.problems.map((x) => `<li>${esc(x.message)} (${num(x.count)}${x.amount ? `, SAR ${num(x.amount)}` : ''})</li>`).join('') || '<li>No problems found.</li>'}</ul>
-    </div>
-    <div class="card">
+    </div>`;
+}
+
+/** Seasons the business feels: how Ramadan, the Eids and holidays move its sales. */
+function seasonsCard(a: Analysis): string {
+  const p = a.position;
+  return `<div class="card">
       <h3>Seasons the business feels</h3>
       <table><tr><th>Period</th><th>Sales vs normal</th><th>From own history</th></tr>
       ${p.seasonality.map((s) => `<tr><td>${esc(s.event.replace(/-/g, ' '))}</td><td>${pct(s.factor - 1, 0)}</td><td>${s.own === null ? 'industry pattern' : `${pct(s.own - 1, 0)} over ${s.daysSeen} days`}</td></tr>`).join('')}</table>
-    </div>
-  </div>`;
+    </div>`;
+}
+
+/** The 13 weeks ahead for the Today card: the last four weeks, the most likely path and its range, and the overdraft limit. */
+function heroChart(a: Analysis): string {
+  const f = a.forecast!;
+  const rules: ChartOpts['rules'] = f.overdraftLimit ? [{ value: -f.overdraftLimit, label: 'overdraft limit', tone: 'limit' }] : [{ value: 0, label: 'zero', tone: 'zero' }];
+  const past = f.history.slice(-4);
+  return `${bandChart({ labels: f.weeks.map((w) => day(w.weekStart)), p10: f.weeks.map((w) => w.p10), p50: f.weeks.map((w) => w.p50), p90: f.weeks.map((w) => w.p90) },
+    { past: { labels: past.map((h) => day(h.weekStart)), values: past.map((h) => h.balance) }, rules, height: 240 })}
+    <div class="o-legend">${legend([['var(--ink)', 'Last 4 weeks'], ['var(--accent)', 'Most likely'], ['var(--band)', '8 in 10 futures']])}<button type="button" class="link" data-go="weeks">Week by week →</button></div>`;
+}
+
+/** The lower half of the old "Where you stand", kept for a business with no forecast. */
+function standRowsClassic(a: Analysis, held: Analysis['position']['months']): string {
+  return `${monthsAndSignals(a, held)}
+  <div class="grid half" style="margin-top:14px">${gradeCard(a)}${seasonsCard(a)}</div>`;
 }
 
 /** The same content for the new design: rows that line up, the split of each SAR 100 beside the seasons, and the data checks as one wide card. */
@@ -800,7 +846,7 @@ function viewLender(): string {
   ${macroCard()}
   ${viewFindings(true)}
   <div id="book-out"></div>
-  <div class="card" style="margin-bottom:14px"><p style="margin:0">The loan being looked at: <b>${sar(loan.amount)}</b> over ${loan.tenorMonths} months at ${pct(loan.annualRate)} ${loan.rateType}, fee ${pct(loan.feePct, 2)}. Change it on the <b>Taking a loan</b> tab.</p></div>
+  <div class="card" style="margin-bottom:14px"><p style="margin:0">The loan being looked at: <b>${sar(loan.amount)}</b> over ${loan.tenorMonths} months at ${pct(loan.annualRate)} ${loan.rateType}, fee ${pct(loan.feePct, 2)}. Change it on the <b>Borrowing</b> tab.</p></div>
   <div id="lender-out"><p class="busy">Working out the lender's view…</p></div>`;
 }
 
@@ -1674,6 +1720,12 @@ function wireTips(): void {
     const t = e.target as Element;
     const jump = t.closest?.('[data-go]');
     if (jump) { go(jump.getAttribute('data-go')!); return; }
+    const opener = t.closest?.('[data-open]');
+    if (opener) {
+      const d = document.getElementById(opener.getAttribute('data-open')!) as HTMLDetailsElement | null;
+      if (d) { d.open = true; d.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }); }
+      return;
+    }
     if (tipEl!.contains(t)) return;
     const el = target(e);
     if (!el || el === pinned) { hideTip(); return; }

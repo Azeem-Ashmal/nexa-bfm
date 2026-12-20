@@ -164,14 +164,13 @@ function noteBody(a: Analysis, lang: NoteLang): string {
 export function noteCard(a: Analysis): string {
   if (!a.forecast) return '';
   const lang = noteLang();
-  return `<div class="card nt" id="note" style="margin-bottom:14px">
-    <div class="af-head"><h3>This week's note for the owner</h3>
-      <span class="nt-ctl"><span class="nt-seg" role="group" aria-label="Language">
+  return `<details class="nt" id="note">
+    <summary>Send this week's note as a message</summary>
+    <div class="nt-bar"><span class="nt-seg" role="group" aria-label="Language">
         <button type="button" data-lang="en" aria-pressed="${lang === 'en'}">English</button><button type="button" data-lang="ar" aria-pressed="${lang === 'ar'}" lang="ar">العربية</button>
-      </span><button type="button" class="btn ghost nt-copy">Copy</button></span></div>
-    <p class="small" style="margin:0 0 10px">Short enough to send as a phone message. Built from the figures on this page.</p>
+      </span><button type="button" class="btn ghost nt-copy">Copy</button></div>
     <div id="nt-body">${noteBody(a, lang)}</div>
-  </div>`;
+  </details>`;
 }
 
 export function wireNote(a: Analysis): void {
@@ -193,3 +192,101 @@ export function wireNote(a: Analysis): void {
     else { copy.textContent = 'Copy failed'; }
   });
 }
+
+// ---------- Today: the owner's first screen
+
+const shortK = (x: number) => (Math.abs(x) >= 1e6 ? `SAR ${(x / 1e6).toFixed(1)}m` : `SAR ${Math.round(x / 1000)}k`);
+const troubleNow = (f: NonNullable<Analysis['forecast']>) => (f.overdraftLimit ? f.probBeyondLimit : f.probBelowZero);
+
+/** The answer first: how the business stands, cash today, the lowest point ahead, the chance of running short and when to look again. */
+export function todayHero(a: Analysis, chartHtml: string): string {
+  const f = a.forecast!, p = a.position, b = a.brief;
+  const tone = b.tone === 'good' ? 'good' : b.tone === 'watch' ? 'watch' : 'concern';
+  const trouble = troubleNow(f);
+  const wks = p.bufferWeeks;
+  const cushion = wks === null ? '' : p.cash <= 0 ? ' · below zero' : ` · about ${Math.max(1, Math.round(wks))} week${Math.round(wks) === 1 ? '' : 's'} of normal spending`;
+  const tw = a.tripwire;
+  const fact = (l: string, v: string, s: string, cls = '') => `<div class="o-fact"><div class="l">${l}</div><div class="v ${cls}">${v}</div><div class="l">${s}</div></div>`;
+  const sure = b.points.find((x) => x.place === 'sure' && x.tone === 'concern') ?? b.points.find((x) => x.place === 'sure');
+  const grade = p.dataQuality.grade;
+  const sureLine = sure
+    ? `<span class="light ${sure.tone ?? 'watch'}"></span><span>How sure: grade ${esc(grade)}. ${esc(sure.lead ?? sure.text)} <button type="button" class="link" data-open="fold-sure">More</button></span>`
+    : `<span class="light good"></span><span>How sure: grade ${esc(grade)}, a full year of statements held. <button type="button" class="link" data-open="fold-sure">More</button></span>`;
+  return `<div class="card o-hero">
+    <div>
+      <div class="o-status ${tone}"><i></i>${esc(b.headline)}</div>
+      <div class="o-big"><span>SAR</span>${num(p.cash)}</div>
+      <div class="o-cap">in the bank today${cushion}</div>
+      <div class="o-facts">
+        ${fact('Lowest point ahead', `about ${shortK(f.lowest.p50)}`, `week of ${day(f.lowest.weekStart)}`, f.lowest.p50 < -f.overdraftLimit ? 'concern' : '')}
+        ${fact(`Chance of ${f.overdraftLimit ? 'passing your overdraft limit' : 'going below zero'}`, chance(trouble), 'in the next 13 weeks', trouble >= 0.2 ? 'concern' : trouble >= 0.05 ? 'watch' : 'good')}
+        ${tw ? fact('Look again', day(tw.to), `if under ${shortK(tw.low)} has come in`) : ''}
+      </div>
+      <div class="o-sure">${sureLine}</div>
+    </div>
+    <div class="o-chart">${chartHtml}</div>
+  </div>`;
+}
+
+/** This week: what goes out, what should come in, and the note to send. */
+export function thisWeekCard(a: Analysis): string {
+  const f = a.forecast!;
+  const wk = billWeeks(f)[0];
+  const li = (name: string, sub: string, amount: string, cls = '') => `<div class="o-li"><span>${esc(name)}<span class="d">${sub}</span></span><b class="${cls}">${amount}</b></div>`;
+  const out = (wk?.items ?? []).slice(0, 4).map((x) => li(x.label, day(x.date), sar(x.amount)))
+    .concat(wk && wk.small.count ? [li(`${wk.small.count} small ${wk.small.count === 1 ? 'bill' : 'bills'}`, 'fees and the like', sar(wk.small.amount))] : []);
+  const due = (a.payers ?? []).filter((p) => p.status === 'due' || p.status === 'late');
+  const ins = [
+    ...(a.tripwire ? [li('Sales, next two weeks', 'most likely', sar(a.tripwire.expected))] : []),
+    ...due.slice(0, 3).map((p) => li(p.payer, p.status === 'late' ? `${p.daysLate} days late, was due ${day(p.nextExpected)}` : `usually pays about now (${day(p.nextExpected)})`, sar(p.amount), p.status === 'late' ? 'concern' : '')),
+  ];
+  return `<div class="card o-week"><h3>This week</h3>
+    <div class="o-sub">Going out</div>${out.join('') || '<p class="small" style="margin:4px 0">Nothing known is due this week.</p>'}
+    ${ins.length ? `<div class="o-sub">Coming in</div>${ins.join('')}` : ''}
+    ${noteCard(a)}
+  </div>`;
+}
+
+/** The measured changes worth the most, as bars of what each adds to cash a year from now. */
+export function helpCard(a: Analysis): string {
+  const acts = (a.plan?.actions ?? []).filter((x) => x.kind === 'measured' && x.before && x.after)
+    .map((x) => ({ x, cash: x.after!.cashIn12Months - x.before!.cashIn12Months, loan: x.after!.safeLoan - x.before!.safeLoan, low: x.after!.lowestCash13 - x.before!.lowestCash13 }))
+    .filter((y) => y.cash >= 1000 || y.loan >= 10_000 || y.low >= 1000)
+    .sort((p, q) => q.cash - p.cash).slice(0, 3);
+  const top = Math.max(1, ...acts.map((y) => y.cash));
+  const rows = acts.map((y) => {
+    const extra = [y.cash >= 1000 ? 'in the bank a year from now' : '', y.loan >= 10_000 ? `+${shortK(y.loan)} you could borrow` : '', y.cash < 1000 && y.low >= 1000 ? `+${shortK(y.low)} at the tightest point` : ''].filter(Boolean).join(' · ');
+    return `<div class="o-act"><div class="t"><span>${esc(y.x.title)}</span>${y.cash >= 1000 ? `<b>+${shortK(y.cash)}</b>` : ''}</div>
+      <div class="o-bar"><i style="width:${Math.max(3, Math.round((Math.max(0, y.cash) / top) * 100))}%"></i></div><div class="s">${extra}</div></div>`;
+  }).join('');
+  return `<div class="card o-help"><h3>What would help most</h3>
+    ${rows || '<p class="small" style="margin:0">Nothing stands out: the business is in good shape on every measure the forecast can test.</p>'}
+    <button type="button" class="link o-link" data-go="change">See every change and try your own →</button>
+  </div>`;
+}
+
+/** Room to borrow: the largest safe loan, what holds it back, and the change that lifts it most. */
+export function borrowCard(a: Analysis): string {
+  const sl = a.safeLoan;
+  if (!sl) return '';
+  const t = a.loanTemplate;
+  const held = { cash: 'the cash it would leave', 'debt cover': 'debt cover', 'turnover cap': "the bank's cap on sales", 'near-term cash': 'cash in the next few months', 'no room': 'no room' }[sl.limitedBy];
+  const lift = (a.plan?.actions ?? []).filter((x) => x.kind === 'measured' && x.before && x.after)
+    .map((x) => ({ x, gain: x.after!.safeLoan - x.before!.safeLoan })).sort((p, q) => q.gain - p.gain)[0];
+  const liftLine = lift && lift.gain >= 10_000 ? `<p class="s">${esc(lift.x.title)} would lift it to about ${shortK(sl.amount + lift.gain)}.</p>` : '';
+  if (sl.amount <= 0) {
+    return `<div class="card o-borrow"><h3>Room to borrow</h3><div class="v">None yet</div>
+      <p class="s">A new loan now would leave too little room for a bad patch.</p>${liftLine}
+      <button type="button" class="link o-link" data-go="change">See how to make room →</button></div>`;
+  }
+  return `<div class="card o-borrow"><h3>Room to borrow</h3>
+    <div class="v">${sar(sl.amount)}</div>
+    <p class="s">over ${t.tenorMonths} months · about ${sar(sl.instalment)} a month · keeps room for a bad patch</p>
+    <p class="s">Held back by ${held}.</p>${liftLine}
+    <button type="button" class="link o-link" data-go="loan">See what a loan would do →</button>
+  </div>`;
+}
+
+/** A section folded away under a one-line summary. */
+export const fold = (id: string, title: string, summary: string, body: string) =>
+  `<details class="o-fold" id="${id}"><summary><span><b>${esc(title)}</b><span class="s">${esc(summary)}</span></span><span class="c" aria-hidden="true"></span></summary><div class="o-fold-in">${body}</div></details>`;
