@@ -163,7 +163,7 @@ export function glanceTop(a: Analysis, words: string, sure: string): string | nu
       <div class="ends"><span>0</span><span>bank's cap ${compact(s.turnoverCap)}</span></div>
       <div class="meta">Over ${a.loanTemplate.tenorMonths} months · ${sar(s.instalment)} a month</div>` : ''}
       <div class="why">${s.limitedBy ? `<span class="pillg">held back by ${esc(s.limitedBy)}</span>` : ''}</div>
-      <button class="link" data-go="loan">Try it in Taking a loan →</button>
+      <button class="link" data-go="loan">Try it in Borrowing →</button>
     </section>` : '';
 
   return `
