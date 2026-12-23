@@ -10,10 +10,11 @@ import {
 import { Computer, NEED_DATA, type LenderResult, type LoadResult, type Request } from './compute.js';
 import { toDay, formatMonth } from '../engine/dates.js';
 import { dataOf, getBusiness, listBusinesses } from './store.js';
-import { renderManage, showManage, type Hooks, type MockEntry } from './manage.js';
+import { renderManage, showManage, startFromStatement, type Hooks, type MockEntry } from './manage.js';
 import { stage, drawIn } from './motion.js';
 import { NEW_UI, styleReady, tidy, watchLayout, infoDot, glanceTop, sureNew, signalsNew, cushionMeter, coverMeter, shortenLeads, tipSplit, spark, calm, deltas } from './next-ui.js';
-import { lookReady, lookParam, startLook } from './look.js';
+import { askOn, lookReady, lookParam, onDesignChange, startLook } from './look.js';
+import { renderAsk, wireAsk } from './ask-ui.js';
 import { affordCard, affordResult, billsCard, borrowCard, fold, helpCard, noteCard, payersCard, planIsEmpty, readAfford, thisWeekCard, todayHero, wireBills, wireNote } from './owner-ui.js';
 
 // ---------- formatting
@@ -507,6 +508,7 @@ function render(): void {
   if (tab === 'manage') { void renderManage($('#main'), hooks).then(() => { wrapTables($('#main')); enter($('#main')); }); return; }
   if (!state) return;
   const { a } = state;
+  if (askOn() && tab === 'stand') { hideTip(); if (renderAsk($('#main'), ($('#business') as HTMLSelectElement).value, a, state.data)) return; }
   if (!a.forecast && tab !== 'stand') {
     fill($('#main'), `<div class="card"><h3>No forecast yet</h3><p>${esc(a.noForecastReason ?? '')}</p></div>`);
     return;
@@ -1774,6 +1776,11 @@ async function start(): Promise<void> {
   });
   wireTips();
   wireRoutes();
+  wireAsk($('#main'), {
+    addStatements(id) { showManage(id ? { v: 'detail', id } : { v: 'list' }); go('manage'); },
+    async startFrom(file) { await startFromStatement(file); go('manage'); },
+  });
+  onDesignChange(() => { if (tab !== 'manage') { if (askOn()) tab = 'stand'; render(); } });
   watchCharts();
   if (NEW_UI) watchLayout($('#main'), () => stage($('#main')));
   window.addEventListener('scroll', () => $('.bar').classList.toggle('lifted', window.scrollY > 4), { passive: true });
