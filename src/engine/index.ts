@@ -58,6 +58,7 @@ export { fitChanceCurve, calibrateChance, type ChanceCurve, type ChancePair } fr
 export { portfolioRisk, empiricalBayes, type BookLoan, type PortfolioRisk, type EmpiricalBayes } from './portfolio.js';
 export { checkInput, recomputeBalances, type InputCheck, type InputProblem } from './inputcheck.js';
 export { afford, billWeeks, weeklyNote, billLabel, payerStatuses, AFFORD_SAFE, AFFORD_TIGHT, type AffordInput, type AffordResult, type BillWeek, type PayerStatus, type PayerDelay, type WeeklyNote, type NoteLang } from './owner.js';
+export { ownerOutlook, tryPlan, understand, oddsInWords, CUSHION_WEEKS, type OwnerOutlook, type PlanResult, type RankedAction, type Understood, type QuestionId } from './outlook.js';
 export { ownerBrief, JARGON, type OwnerBrief } from './brief.js';
 export { explainDefault, type Explanation, type Reason } from './explain.js';
 export { reviewAdvice, type AdviceReview } from './followup.js';
@@ -76,7 +77,7 @@ export { payerShock, eisenbergNoe, debtRank, type ContagionBook } from './contag
 export * as forecastChecks from './forecastchecks.js';
 
 export * from './types.js';
-export { assessLoan, maxSafeLoan, type LoanAssessment, type SafeLoan } from './loan.js';
+export { assessLoan, maxSafeLoan, DEBT_COVER_FLOOR, type LoanAssessment, type SafeLoan } from './loan.js';
 export { pathToReady, type PathToReady, type ReadyStep } from './ready.js';
 export { findInsights, bookLinks, type Insight, type BookLink } from './insights.js';
 export { instalment, effectiveAnnualRate, defaultLoan, NO_LEVERS, type LoanScenario, type Levers, type LoanUse } from './scenario.js';
