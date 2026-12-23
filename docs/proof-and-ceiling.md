@@ -101,6 +101,16 @@ BFM exists to unlock lending that banks hold back because a business does not pa
 
 By world (24 months): the engine leaves 29–30% on the table in `base` and `fatTails` with no over-lending; after a sales fall (`recentBreak`) it leaves 70% on the table; when the level wanders (`randomWalk`) it over-lends 33% of the truly safe amount, and after the largest payer starts leaving (`payerLoss`) 17%. The errors are per business and per situation, not one bias: moving the engine's cut-off from 10% to 15–50% unlocks about one riyal of bad lending for every riyal of good lending it adds, and a cut-off chosen on four worlds and tested on the fifth comes back at 10%.
 
+**Re-run on 23 December 2026, loans spent on arrival.** The figures above kept the borrowed money in the account as a cushion, in both the engine and the truth. Now both treat the loan as spent the day it arrives. The same 249 cases per loan shape:
+
+| Loan shape | Truly safe lending | Engine allows | Left on the table | Lent that should not be | Wrongly "no room" | Wrongly approved |
+|---|---|---|---|---|---|---|
+| 24 months | SAR 53.7m | SAR 42.7m | SAR 19.2m (36%) | SAR 8.1m (15%) | 32 of 249 | 11 |
+| 24 months, owner drawings cut 30% | SAR 63.6m | SAR 49.6m | SAR 21.1m (33%) | SAR 7.1m (11%) | 40 | 5 |
+| 48 months | SAR 61.7m | SAR 44.6m | SAR 27.7m (45%) | SAR 10.6m (17%) | 39 | 13 |
+
+Truly safe lending is smaller, because the cushion was never real. The amount wrongly lent is about the same in riyals at 24 months, so it is a larger share of a smaller total: 15%, up from 9%. The technique comparison below was run under the old rule and has not been repeated.
+
 What each technique did to that decision:
 
 | Technique | Lending left on the table | Over-lent | Kept? |
