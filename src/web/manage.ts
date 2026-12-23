@@ -269,8 +269,11 @@ function wire(el: HTMLElement, hooks: Hooks): void {
       } else if (act === 'export' && view.v === 'detail') {
         const rec = (await getBusiness(view.id))!;
         download(`${rec.profile.name.replace(/[^\w]+/g, '-').toLowerCase() || 'business'}.json`, JSON.stringify(dataOf(rec).data));
-      } else if (act === 'cancelimport') { pending = null; await rerender(); }
-      else if (act === 'import' && pending && view.v === 'detail') await importStatement(el, hooks);
+      } else if (act === 'cancelimport') {
+        pending = null;
+        if (quickId && view.v === 'detail' && view.id === quickId) { await removeBusiness(quickId); quickId = null; view = { v: 'list' }; }
+        await rerender();
+      } else if (act === 'import' && pending && view.v === 'detail') await importStatement(el, hooks);
     } catch (err) { await fail(err instanceof Error ? err.message : String(err)); }
   };
   el.onchange = async (e) => {
@@ -309,11 +312,45 @@ const download = (name: string, text: string) => {
 
 const MAX_BYTES = 60 * 1024 * 1024;
 
+/** A statement file with its columns guessed, ready for the person to check. */
+function readyToImport(businessId: string, file: File, text: string): Pending {
+  const table = parseCsv(text);
+  if (!table.rows.length) throw new Error('No rows were found in this file.');
+  const map = detectColumns(table.headers);
+  return {
+    businessId, fileName: file.name, size: file.size, table, map, account: file.name.replace(/\.[^.]+$/, '') || 'Main account',
+    order: detectDateOrder(table.rows.slice(0, 300).map((r) => (map.date === undefined ? '' : r[map.date] ?? ''))), opening: '', positiveIsOut: false, from: '', to: '',
+  };
+}
+
+/** The business made by startFromStatement: opened as soon as its first statement is in, removed if that is cancelled. */
+let quickId: string | null = null;
+/** The futures are drawn from the business's id, so the same file must give the same id to give the same answer. */
+const textHash = (t: string) => { let h = 0x811c9dc5; for (let i = 0; i < t.length; i++) h = Math.imul(h ^ t.charCodeAt(i), 0x01000193); return (h >>> 0).toString(36); };
+/** Straight from a dropped statement to the column check: the business is made here and can be named later. */
+export async function startFromStatement(file: File): Promise<void> {
+  checkReadable(file);
+  const text = await file.text(), same = `u-${textHash(text)}`;
+  const rec: BusinessRecord = {
+    id: (await getBusiness(same)) ? newId('u') : same, createdAt: new Date().toISOString(), updatedAt: '', documents: [],
+    profile: { name: 'My business', crNumber: '', industryLine: 'Other', city: '', establishmentDate: '', overdraftLimit: 0, owners: [], relatedParties: [], vatFiling: 'quarterly' },
+  };
+  const next = readyToImport(rec.id, file, text);
+  await saveBusiness(rec); void keepStorage();
+  view = { v: 'detail', id: rec.id };
+  pending = next;
+  quickId = rec.id;
+}
+
+function checkReadable(file: File): void {
+  if (file.size > MAX_BYTES) throw new Error(`${file.name} is ${mb(file.size)}. Files over 60 MB are not supported; export a shorter date range.`);
+  if (/\.(xlsx?|pdf)$/i.test(file.name)) throw new Error(`${file.name}: Excel and PDF files are not read yet. In Excel use Save As, then CSV, and add that file.`);
+}
+
 async function chooseFile(el: HTMLElement, hooks: Hooks, file: File): Promise<void> {
   if (view.v !== 'detail') return;
-  if (file.size > MAX_BYTES) throw new Error(`${file.name} is ${mb(file.size)}. Files over 60 MB are not supported; export a shorter date range.`);
+  checkReadable(file);
   const kind = (el.querySelector('#d-kind') as HTMLSelectElement).value as DocKind;
-  if (/\.(xlsx?|pdf)$/i.test(file.name)) throw new Error(`${file.name}: Excel and PDF files are not read yet. In Excel use Save As, then CSV, and add that file.`);
   const text = await file.text();
   const rec = (await getBusiness(view.id))!;
   const base = { id: newId('d'), name: file.name, size: file.size, addedAt: new Date().toISOString(), notes: [] as string[] };
@@ -334,13 +371,7 @@ async function chooseFile(el: HTMLElement, hooks: Hooks, file: File): Promise<vo
     if (!r.facilities.length) throw new Error('No credit-report facilities could be read from this file.');
     rec.documents.push({ ...base, kind, bureau: r.facilities, notes: [`${r.facilities.length} facilities read (${r.facilities.filter((f) => f.status === 'Active').length} active).`, ...r.notes] });
   } else {
-    const table = parseCsv(text);
-    if (!table.rows.length) throw new Error('No rows were found in this file.');
-    const map = detectColumns(table.headers);
-    pending = {
-      businessId: rec.id, fileName: file.name, size: file.size, table, map, account: file.name.replace(/\.[^.]+$/, '') || 'Main account',
-      order: detectDateOrder(table.rows.slice(0, 300).map((r) => (map.date === undefined ? '' : r[map.date] ?? ''))), opening: '', positiveIsOut: false, from: '', to: '',
-    };
+    pending = readyToImport(rec.id, file, text);
     flash = null;
     await renderManage(el, hooks);
     return;
@@ -367,7 +398,10 @@ async function importStatement(el: HTMLElement, hooks: Hooks): Promise<void> {
   await saveBusiness(rec); void keepStorage();
   pending = null;
   flash = { tone: 'good', text: `${p.fileName} added: ${nf.format(r.lines.length)} lines.` };
-  await hooks.refresh(hooks.current() === rec.id ? rec.id : undefined);
+  const quick = quickId === rec.id;
+  quickId = null;
+  await hooks.refresh(hooks.current() === rec.id || quick ? rec.id : undefined);
+  if (quick) { hooks.open(rec.id); return; }
   await renderManage(el, hooks);
 }
 
