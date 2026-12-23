@@ -21,6 +21,11 @@ export interface LoanScenario {
   /** Day of the month the instalment is taken. */
   instalmentDay: number;
   use: LoanUse;
+  /**
+   * Share of the new money kept in the account as a cushion. None unless said otherwise: money is borrowed to be
+   * spent, and counting it as cash in hand would let a loan vouch for itself.
+   */
+  keptShare?: number;
   /** Growth or equipment: the lift in sales once fully working, e.g. 0.15 = 15%. */
   salesUpliftPct: number;
   /** Months until the lift is fully felt. */
@@ -96,6 +101,15 @@ export function instalment(l: Pick<LoanScenario, 'amount' | 'tenorMonths' | 'ann
   const r = l.annualRate / 12;
   if (r === 0) return l.amount / l.tenorMonths;
   return (l.amount * r) / (1 - (1 + r) ** -l.tenorMonths);
+}
+
+/**
+ * What the loan adds to the balance on the day it is paid out: the money received, less any loans it pays off, and
+ * of what is left only the share that is kept. If paying those loans off costs more than comes in, that gap leaves.
+ */
+export function loanCashIn(l: Pick<LoanScenario, 'amount' | 'feePct' | 'keptShare'>, payoff = 0): number {
+  const net = l.amount * (1 - l.feePct) - payoff;
+  return net > 0 ? net * (l.keptShare ?? 0) : net;
 }
 
 /** The yearly rate the instalments really cost (what a flat rate works out to on a reducing balance). */

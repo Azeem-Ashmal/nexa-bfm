@@ -19,7 +19,7 @@ import { creditView, type CreditOptions } from './credit.js';
 import { weeklyOutgoings } from './forecast.js';
 import type { Model } from './model.js';
 import { Rng } from './rng.js';
-import { defaultLoan, instalment, type LoanScenario } from './scenario.js';
+import { defaultLoan, instalment, loanCashIn, type LoanScenario } from './scenario.js';
 import type { RecurringPattern } from './schedule.js';
 import { clamp, round } from './stats.js';
 
@@ -47,7 +47,7 @@ export function scoreFeatures(m: Model, loan: LoanScenario | null = null): Score
   const newLoan = loan && loan.amount > 0 ? instalment(loan) * 12 : 0;
   const debt = yearly('debt') + newLoan, owner = yearly('owner'), fixed = yearly('committed') + yearly('tax');
   const wo = Math.max(1, weeklyOutgoings(m) + newLoan / 52);
-  const cash = m.cash0 + (loan && loan.amount > 0 ? loan.amount * (1 - loan.feePct) : 0);
+  const cash = m.cash0 + (loan && loan.amount > 0 ? loanCashIn(loan) : 0);
   return {
     cushionWeeks: round((cash + m.overdraftLimit) / wo, 2),
     marginAfterAll: round(1 - m.variableRatio - (fixed + debt + owner + m.otherWeekly * 52) / salesYear, 4),

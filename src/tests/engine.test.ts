@@ -8,8 +8,8 @@ import { instalment, effectiveAnnualRate } from '../engine/scenario.js';
 import { History } from '../engine/history.js';
 import { buildModel } from '../engine/model.js';
 import { forecast13 } from '../engine/forecast.js';
-import { assessLoan } from '../engine/loan.js';
-import { defaultLoan } from '../engine/scenario.js';
+import { assessLoan, maxSafeLoan } from '../engine/loan.js';
+import { defaultLoan, loanCashIn } from '../engine/scenario.js';
 import { position } from '../engine/position.js';
 import type { CustomerData } from '../engine/types.js';
 
@@ -79,6 +79,18 @@ test('the forecast is the same every time for the same data', () => {
   const m = buildModel(b, AS_OF);
   const a1 = forecast13(m, { paths: 300 }), a2 = forecast13(m, { paths: 300 });
   assert.deepEqual(a1.weeks, a2.weeks);
+});
+
+test('a loan is spent when it arrives: it never props up the balance, unless it is kept', () => {
+  const m = buildModel(load('bakery'), AS_OF);
+  const l = { ...defaultLoan(m), amount: 150_000 };
+  const spent = assessLoan(m, l, { paths: 300 }), kept = assessLoan(m, { ...l, keptShare: 1 }, { paths: 300 });
+  assert.ok(spent.term.with.months.every((x, k) => x.p50 <= spent.term.without.months[k]!.p50 + 1), 'no month is better off for having borrowed');
+  assert.ok(kept.term.with.months[0]!.p50 > spent.term.with.months[0]!.p50 + 140_000, 'kept money stays in the account');
+  assert.ok(maxSafeLoan(m, l, { paths: 300 }).amount <= maxSafeLoan(m, { ...l, keptShare: 1 }, { paths: 300 }).amount);
+  // a refinance that costs more than it brings in still takes the gap out of the account
+  assert.equal(loanCashIn({ amount: 100, feePct: 0 }, 130), -30);
+  assert.equal(loanCashIn({ amount: 100, feePct: 0 }, 60), 0);
 });
 
 test('a loan lowers cash at the end of its term and is compared on the same futures', () => {
