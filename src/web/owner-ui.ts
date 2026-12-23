@@ -3,6 +3,7 @@
  * rhythm" and "This week's note" on Where you stand. Figures come from the engine (owner.ts); this file only
  * draws them and wires the controls.
  */
+import { loc } from './local.js';
 import { billWeeks, weeklyNote, type AffordInput, type AffordResult, type Analysis, type NoteLang } from '../engine/index.js';
 import { day, esc, num, pointTip, sar } from './app.js';
 
@@ -180,7 +181,7 @@ export function wireNote(a: Analysis): void {
     const lang = b.dataset.lang as NoteLang;
     try { localStorage.setItem(LANG_KEY, lang); } catch { /* ignore */ }
     card.querySelectorAll('.nt-seg button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
-    card.querySelector('#nt-body')!.innerHTML = noteBody(a, lang);
+    card.querySelector('#nt-body')!.innerHTML = loc(noteBody(a, lang));
   }));
   const copy = card.querySelector<HTMLButtonElement>('.nt-copy')!;
   copy.addEventListener('click', () => {

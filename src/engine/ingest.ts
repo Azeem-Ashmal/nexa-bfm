@@ -11,6 +11,7 @@
  *   - works out which months each statement covers, so a month with no statement is "not held", never zero.
  * Pure TypeScript with no Node or browser APIs, like the rest of the engine.
  */
+import type { CountryId } from './country.js';
 import { fromDay, toDay, type ISODate } from './dates.js';
 import type {
   BureauFacility, CustomerData, CustomerFile, Label, Mark, StatementLine, StatementPeriod, VatReturn,
@@ -62,7 +63,7 @@ export function parseNumber(raw: string | undefined): number {
   let neg = false;
   if (/^\(.*\)$/.test(s)) { neg = true; s = s.slice(1, -1); }
   if (/dr\.?$/i.test(s)) { neg = true; s = s.replace(/dr\.?$/i, ''); } else s = s.replace(/cr\.?$/i, '');
-  s = s.replace(/^(sar|sr|ر\.س|﷼)/i, '').replace(/(sar|sr|ر\.س|﷼)$/i, '');
+  s = s.replace(/^([-+]?)(sar|sr|ر\.س|﷼|gbp|£)/i, '$1').replace(/(sar|sr|ر\.س|﷼|gbp|£)$/i, '');
   if (s.startsWith('-')) { neg = !neg; s = s.slice(1); } else if (s.startsWith('+')) s = s.slice(1);
   if (s.endsWith('-')) { neg = !neg; s = s.slice(0, -1); }
   // decide which of . and , is the decimal mark
@@ -160,9 +161,9 @@ export function detectColumns(headers: string[]): ColumnMap {
 
 // ---------------------------------------------------------------- labelling
 
-const has = (s: string, words: string[]) => words.some((w) => s.includes(w));
+const hasPart = (s: string, words: string[]) => words.some((w) => s.includes(w));
 
-const W = {
+const W_SA = {
   card: ['pos settle', 'pos credit', 'pos sales', 'pos terminal', 'merchant settle', 'merchant credit', 'mada settle', 'mada credit', 'card settle', 'network international', 'geidea', 'hyperpay', 'moyasar', 'paytabs', 'tap payments', 'checkout.com', 'nearpay', 'visa settle', 'mastercard settle', 'acquirer', 'مدى', 'نقاط البيع', 'نقطة بيع'],
   bnpl: ['tabby', 'tamara', 'postpay', 'spotii', 'تمارا', 'تابي'],
   ecom: ['online order', 'payout', 'salla', 'zid ', 'noon pay', 'noon seller', 'amazon', 'shopify', 'stripe', 'سلة'],
@@ -192,10 +193,50 @@ const W = {
   govIn: ['gov receipt', 'government payment', 'subsid', 'support payment', 'حساب المواطن'],
 };
 
+/** The same kinds of line in the words UK banks use, matched as whole words ("rent" is not in "current account"). */
+const W_GB: Record<keyof typeof W_SA, string[]> = {
+  card: ['worldpay', 'sumup', 'zettle', 'izettle', 'square', 'barclaycard', 'dojo', 'elavon', 'teya', 'takepayments', 'paymentsense', 'global payments', 'card takings', 'card settlement', 'merchant services', 'merchant settlement', 'amex settlement', 'american express'],
+  bnpl: ['klarna', 'clearpay', 'laybuy'],
+  ecom: ['stripe', 'paypal', 'shopify', 'amazon', 'etsy', 'ebay', 'just eat', 'deliveroo', 'uber eats', 'payout'],
+  sadad: [],
+  cheque: ['cheque', 'chq'],
+  cashDep: ['cash deposit', 'cash paid in', 'cash in', 'paid in at', 'post office deposit'],
+  loanIn: ['loan drawdown', 'loan advance', 'loan proceeds', 'loan disbursement', 'funding circle', 'iwoca', 'growth guarantee', 'recovery loan'],
+  loanOut: ['loan', 'loan repayment', 'hire purchase', 'asset finance', 'finance', 'instalment', 'installment', 'funding circle', 'iwoca', 'youlend', 'capital on tap', 'lombard', 'close brothers', 'aldermore', 'bounce back', 'bbls', 'cbils', 'leasing'],
+  owner: ['owner', 'shareholder', 'partner', 'director', 'directors', 'drawings', 'dividend', 'dividends', 'capital introduced', 'personal'],
+  own: ['own account', 'between accounts', 'internal transfer', 'transfer to savings', 'transfer from savings', 'to savings', 'from savings', 'deposit account'],
+  payroll: ['salary', 'salaries', 'payroll', 'wages', 'wage', 'staff pay'],
+  gosi: ['paye', 'national insurance', 'nic', 'nest', 'nest pension', 'workplace pension', 'pension', 'pensions'],
+  rent: ['rent', 'landlord', 'lease'],
+  bill: ['british gas', 'edf', 'eon', 'e on', 'octopus energy', 'scottish power', 'sse', 'ovo', 'npower', 'electricity', 'gas', 'energy', 'water', 'thames water', 'severn trent', 'bt', 'bt group', 'openreach', 'vodafone', 'o2', 'ee', 'three mobile', 'sky', 'virgin media', 'talktalk', 'broadband', 'telecom', 'utilities', 'insurance', 'biffa', 'veolia'],
+  vat: ['vat', 'hmrc vat'],
+  zakat: ['corporation tax', 'corp tax', 'hmrc ct', 'self assessment', 'income tax'],
+  zatca: [],
+  gov: ['hmrc', 'business rates', 'council', 'borough', 'companies house', 'dvla', 'licence fee', 'ico'],
+  bankFee: ['account fee', 'bank charge', 'bank charges', 'bank fee', 'service charge', 'monthly fee', 'commission', 'non sterling'],
+  ownReturned: ['returned payment', 'payment returned', 'returned transfer', 'recalled'],
+  returnedFee: ['unpaid fee', 'returned item fee', 'unpaid transaction fee'],
+  returnedCheque: ['returned cheque', 'unpaid cheque', 'returned direct debit', 'unpaid direct debit', 'returned dd'],
+  atm: ['atm', 'cash withdrawal', 'cashpoint'],
+  cardSpend: ['card purchase', 'card payment', 'contactless', 'debit card', 'visa purchase'],
+  refund: ['refund', 'chargeback'],
+  reversed: ['reversal', 'reversed', 'cancelled', 'void'],
+  govIn: ['hmrc', 'grant', 'council', 'smart export'],
+};
+const words = new Map<string, RegExp>();
+const hasWord = (s: string, list: string[]) => {
+  if (!list.length) return false;
+  const key = list.join('|');
+  let r = words.get(key);
+  if (!r) { r = new RegExp(`(?<![a-z0-9])(?:${key.replace(/[.*+?^${}()\\]/g, '\\$&')})(?![a-z0-9])`); words.set(key, r); }
+  return r.test(s);
+};
+
 export interface Labelled { label: Label; marks: Mark[] }
 
 /** Label one line by keyword rules. A stand-in for Nexa's statement-line typing; a pre-labelled file bypasses it. */
-export function autoLabel(description: string, counterparty: string, moneyIn: number, moneyOut: number): Labelled {
+export function autoLabel(description: string, counterparty: string, moneyIn: number, moneyOut: number, country: CountryId = 'SA'): Labelled {
+  const W = country === 'GB' ? W_GB : W_SA, has = country === 'GB' ? hasWord : hasPart;
   const s = ` ${description} ${counterparty} `.toLowerCase();
   const marks: Mark[] = [];
   if (has(s, W.reversed)) marks.push('Reversed');
@@ -262,6 +303,8 @@ export interface StatementOptions {
   /** Balance before the first line, used only when the file has no balance column. */
   openingBalance?: number;
   order?: DateOrder;
+  /** Whose bank words to label by. Saudi Arabia when absent. */
+  country?: CountryId;
   /** For a single amount column with no sign convention: true if a positive amount is money out. */
   positiveIsOut?: boolean;
 }
@@ -345,7 +388,7 @@ export function readStatement(t: Table, o: StatementOptions): StatementImport {
     for (const l of ls) {
       running = trust ? l.balance! : running + l.moneyIn - l.moneyOut;
       const auto = l.label === null;
-      const lab = auto ? autoLabel(l.description, l.counterparty, l.moneyIn, l.moneyOut) : { label: l.label!, marks: l.marks ?? [] };
+      const lab = auto ? autoLabel(l.description, l.counterparty, l.moneyIn, l.moneyOut, o.country) : { label: l.label!, marks: l.marks ?? [] };
       if (auto) autoLabelled++;
       lines.push({
         date: l.date, account: acc, description: l.description, counterparty: l.counterparty, moneyIn: round2(l.moneyIn), moneyOut: round2(l.moneyOut),
@@ -490,6 +533,8 @@ export interface BusinessProfile {
   owners: CustomerFile['owners'];
   relatedParties: string[];
   vatFiling: 'monthly' | 'quarterly';
+  /** Saudi Arabia when absent. */
+  country?: CountryId;
 }
 
 export interface DocumentParts {
@@ -561,7 +606,7 @@ export function assembleBusiness(id: string, profile: BusinessProfile, docs: Doc
   docs.forEach((d) => (d.vat ?? []).forEach((v) => vat.set(`${v.periodStart}|${v.periodEnd}`, v)));
   const bureau = docs.flatMap((d) => d.bureau ?? []);
   const data: CustomerData = {
-    id,
+    id, ...(profile.country && profile.country !== 'SA' ? { country: profile.country } : {}),
     customer: {
       name: profile.name, crNumber: profile.crNumber, industryLine: profile.industryLine, city: profile.city,
       establishmentDate: profile.establishmentDate || '2000-01-01', overdraftLimit: profile.overdraftLimit,

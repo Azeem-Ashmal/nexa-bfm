@@ -6,6 +6,7 @@ import {
   derivePeriods, detectColumns, detectDateOrder, labelBreakdown, parseCsv, parseDate, parseNumber, readBureau, readStatement, readVat,
   type BusinessProfile, type ColumnMap, type DateOrder, type Field, type Table,
 } from '../engine/ingest.js';
+import { countryOfStatement, say, type CountryId } from '../engine/country.js';
 import { INDUSTRY_LINES } from '../engine/model.js';
 import { toDay } from '../engine/dates.js';
 import type { CustomerData } from '../engine/types.js';
@@ -33,6 +34,8 @@ let flash: { tone: 'good' | 'concern'; text: string } | null = null;
 /** A file chosen for a statement, waiting for the person to confirm which column is which. */
 interface Pending {
   businessId: string;
+  /** The country the file's own words point to, or null when they point to none. */
+  country: CountryId | null;
   fileName: string;
   size: number;
   table: Table;
@@ -156,7 +159,7 @@ async function detailHtml(id: string, hooks: Hooks): Promise<string> {
   <p class="lead">Upload its documents below. Every screen then works from them. Figures are only as good as what is uploaded: months with no statement are left out, never counted as zero.</p>
   ${flashHtml()}
   <div class="grid half">
-    <div class="card"><h3>Profile</h3>${profileForm(rec.profile, 'p-')}<p style="margin:14px 0 0"><button class="btn" data-act="saveprofile">Save profile</button></p></div>
+    <div class="card"><h3>Profile</h3>${say(profileForm(rec.profile, 'p-'), rec.profile.country)}<p style="margin:14px 0 0"><button class="btn" data-act="saveprofile">Save profile</button></p></div>
     <div class="card"><h3>What is held</h3>
       <table><tbody>
         <tr><td>Statement lines</td><td>${nf.format(data.lines.length)}</td></tr>
@@ -207,7 +210,7 @@ function mappingHtml(p: Pending): string {
   const pv = p.table.rows.slice(0, 5);
   const col = (r: string[], f: Field) => (p.map[f] === undefined ? '' : r[p.map[f]!] ?? '');
   return `<div class="adddoc"><h3 style="margin-top:18px">Check the columns in ${esc(p.fileName)}</h3>
-    <p class="small" style="margin-top:0">${nf.format(p.table.rows.length)} rows found. We guessed which column is which from the headings; correct any that are wrong.</p>
+    <p class="small" style="margin-top:0">${nf.format(p.table.rows.length)} rows found. We guessed which column is which from the headings; correct any that are wrong.${p.country === 'GB' ? ' It reads as a UK statement, so a new business is set up with pounds, UK VAT and bank holidays.' : ''}</p>
     ${p.map.date === undefined || (p.map.amount === undefined && p.map.moneyIn === undefined && p.map.moneyOut === undefined) ? '<p class="small concern" style="margin:0 0 10px">We could not find the date or amount columns by their headings. Choose them below, or check this is a bank statement.</p>' : ''}
     <div class="form">${FIELD_NAMES.map(([f, name, hint]) => `<label>${name}${hint ? ` <span class="faint">(${hint})</span>` : ''}<select data-map="${f}">${opt(p.map[f])}</select></label>`).join('')}</div>
     <div class="form" style="margin-top:12px">
@@ -247,7 +250,7 @@ function wire(el: HTMLElement, hooks: Hooks): void {
         await hooks.refresh(); await rerender();
       } else if (act === 'saveprofile' && view.v === 'detail') {
         const rec = (await getBusiness(view.id))!;
-        rec.profile = readProfile('p-', el);
+        rec.profile = { ...readProfile('p-', el), country: rec.profile.country };
         await saveBusiness(rec);
         flash = { tone: 'good', text: 'Profile saved.' };
         await hooks.refresh(hooks.current() === rec.id ? rec.id : undefined); await rerender();
@@ -318,7 +321,7 @@ function readyToImport(businessId: string, file: File, text: string): Pending {
   if (!table.rows.length) throw new Error('No rows were found in this file.');
   const map = detectColumns(table.headers);
   return {
-    businessId, fileName: file.name, size: file.size, table, map, account: file.name.replace(/\.[^.]+$/, '') || 'Main account',
+    businessId, country: countryOfStatement(text), fileName: file.name, size: file.size, table, map, account: file.name.replace(/\.[^.]+$/, '') || 'Main account',
     order: detectDateOrder(table.rows.slice(0, 300).map((r) => (map.date === undefined ? '' : r[map.date] ?? ''))), opening: '', positiveIsOut: false, from: '', to: '',
   };
 }
@@ -387,7 +390,9 @@ async function importStatement(el: HTMLElement, hooks: Hooks): Promise<void> {
   const p = pending!;
   const rec = (await getBusiness(p.businessId))!;
   const opening = p.opening.trim() === '' ? undefined : Number(p.opening);
-  const r = readStatement(p.table, { map: p.map, account: p.account, openingBalance: Number.isFinite(opening) ? opening : undefined, order: p.order, positiveIsOut: p.positiveIsOut });
+  // the first statement settles the country; later ones never change it
+  if (!rec.profile.country && !rec.documents.length && p.country) rec.profile.country = p.country;
+  const r = readStatement(p.table, { country: rec.profile.country, map: p.map, account: p.account, openingBalance: Number.isFinite(opening) ? opening : undefined, order: p.order, positiveIsOut: p.positiveIsOut });
   if (!r.lines.length) throw new Error(`No statement lines could be read. ${r.notes.join(' ')}`);
   const stated = { ...(p.from ? { from: p.from } : {}), ...(p.to ? { to: p.to } : {}) };
   const doc: DocRecord = {
@@ -412,7 +417,7 @@ async function createFromJson(hooks: Hooks, file: File, el: HTMLElement): Promis
   const c = j.customer;
   const profile: BusinessProfile = {
     name: c.name || file.name.replace(/\.[^.]+$/, ''), crNumber: c.crNumber ?? '', industryLine: c.industryLine ?? 'Other', city: c.city ?? '', establishmentDate: c.establishmentDate ?? '',
-    overdraftLimit: c.overdraftLimit ?? 0, owners: c.owners ?? [], relatedParties: c.relatedParties ?? [], vatFiling: j.vatFiling ?? 'quarterly',
+    overdraftLimit: c.overdraftLimit ?? 0, owners: c.owners ?? [], relatedParties: c.relatedParties ?? [], vatFiling: j.vatFiling ?? 'quarterly', country: j.country,
   };
   const rec: BusinessRecord = {
     id: newId('u'), profile, createdAt: new Date().toISOString(), updatedAt: '',

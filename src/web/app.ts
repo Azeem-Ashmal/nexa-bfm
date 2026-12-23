@@ -8,6 +8,7 @@ import {
   type AffordInput, type AffordResult, type Analysis, type CreditView, type CustomerData, type LoanAssessment, type LoanScenario, type LoanUse, type MatchedSchedule, type SafeLoan,
 } from '../engine/index.js';
 import { Computer, NEED_DATA, type LenderResult, type LoadResult, type Request } from './compute.js';
+import { country, loc, setCountry } from './local.js';
 import { toDay, formatMonth } from '../engine/dates.js';
 import { dataOf, getBusiness, listBusinesses } from './store.js';
 import { renderManage, showManage, startFromStatement, type Hooks, type MockEntry } from './manage.js';
@@ -377,6 +378,7 @@ async function analyseAndShow(id: string, asOfWanted?: string): Promise<void> {
     ? { ...a.loanTemplate, amount: a.nexaSizingCheck.amount, tenorMonths: a.nexaSizingCheck.tenorMonths }
     : { ...a.loanTemplate, amount: Math.max(50_000, Math.round((a.safeLoan?.amount || 100_000) / 10_000) * 10_000) };
   state = { data, a, review: r.review, loan, assessed: null };
+  setCountry(data.country);
   warm(state);
   const asofEl = $('#asof');
   asofEl.classList.remove('swap'); void asofEl.offsetWidth; asofEl.classList.add('swap');
@@ -393,7 +395,7 @@ async function analyseAndShow(id: string, asOfWanted?: string): Promise<void> {
 /** Put a view on the page. Every table sits in its own scroll box, so a wide table never pushes the page sideways on a phone. */
 function fill(el: HTMLElement, html: string): void {
   hideTip();
-  el.innerHTML = html;
+  el.innerHTML = loc(html);
   wrapTables(el);
   if (NEW_UI) { shortenLeads(el); tidy(el); stage(el); }
   enter(el);
@@ -435,7 +437,7 @@ function paintChart(el: HTMLElement, width: number): void {
   if (!draw) return;
   const again = el.dataset.w !== undefined;
   el.dataset.w = key;
-  el.innerHTML = draw(w, h);
+  el.innerHTML = loc(draw(w, h));
   el.firstElementChild?.setAttribute('aria-label', el.closest('.card')?.querySelector('h3')?.textContent?.trim() || 'Chart');
   if (NEW_UI) drawIn(el);
   if (again) (el.firstElementChild as SVGElement | null)?.style.setProperty('animation', 'none');
@@ -908,8 +910,9 @@ function bookHtml(b: BookFile): string {
 
 function wireLender(): void {
   const s = state!;
+  // the book is a sample of Saudi borrowers: it says nothing to a lender elsewhere
   bookFile ??= fetch('precomputed/book.json').then((r) => (r.ok ? (r.json() as Promise<BookFile>) : null)).catch(() => null);
-  void bookFile.then((b) => { const el = document.querySelector('#book-out'); if (b && el && state === s && tab === 'lender') fill(el as HTMLElement, bookHtml(b)); });
+  void bookFile.then((b) => { const el = document.querySelector('#book-out'); if (b && el && country() === 'SA' && state === s && tab === 'lender') fill(el as HTMLElement, bookHtml(b)); });
   const credit = creditSettings();
   void cached<LenderResult>(s, { kind: 'lender', loan: s.loan, bandK: s.a.bandK, credit }).then(({ cv, ms, why }) => {
     if (state !== s || tab !== 'lender') return; // the person has moved on
@@ -1105,7 +1108,7 @@ function wireAfford(): void {
   const s = state!;
   const out = document.querySelector<HTMLElement>('#af-out');
   if (!out) return;
-  const redrawChart = () => { const c = document.querySelector<HTMLElement>('#weeks-chart'); if (c) c.innerHTML = weeksChart(); };
+  const redrawChart = () => { const c = document.querySelector<HTMLElement>('#weeks-chart'); if (c) c.innerHTML = loc(weeksChart()); };
   const show = () => {
     const plan = s.plan ?? {};
     if (planIsEmpty(plan)) { out.innerHTML = '<p class="small" style="margin:4px 0 0">Switch something on to see what it does to the next 13 weeks.</p>'; return; }
@@ -1486,9 +1489,10 @@ function wireRoutes(): void {
     const loan = hit ? hit[1] : Number(box.dataset.start), surplus = hit ? hit[3] : Number(box.dataset.startSurplus), lim = hit ? hit[2] : box.dataset.startLimit ?? '';
     const v = turn ? surplus : loan, lo = Number(box.dataset.lo), hi = Number(box.dataset.hi), goal = Number(box.dataset.goal);
     const pos = (x: number) => `${Math.max(0, Math.min(100, ((x - lo) / (hi - lo || 1)) * 100)).toFixed(1)}%`;
-    box.querySelector('.rout')!.innerHTML = `<div class="rb big"><div class="seg step" style="width:${pos(v)}"></div><div class="goal" style="left:${pos(goal)}"></div></div>
+    box.querySelector('.rout')!.innerHTML = loc(`<div class="rb big"><div class="seg step" style="width:${pos(v)}"></div><div class="goal" style="left:${pos(goal)}"></div></div>
       <p>${turn ? `Cash from trading in the weakest year: <b>${sar(surplus)}</b>. ${surplus >= goal ? 'Debt cover now allows a loan.' : `${sar(goal - surplus)} a year short of where debt cover allows any loan.`}`
-        : `Safe loan with these: <b>${sar(loan)}</b>, held by ${box.dataset.lifted === '1' && lim === 'turnover cap' ? 'the most tested here, 60% of a year’s sales' : limitName[lim] ?? lim}. Cash from trading in the weakest year: ${sar(surplus)}.`}</p>`;
+        : `Safe loan with these: <b>${sar(loan)}</b>, held by ${box.dataset.lifted === '1' && lim === 'turnover cap' ? 'the most tested here, 60% of a year’s sales' : limitName[lim] ?? lim}. Cash from trading in the weakest year: ${sar(surplus)}.`}</p>`);
+
   };
   document.addEventListener('click', (e) => {
     const t = e.target as Element;
@@ -1682,7 +1686,7 @@ function hideTip(): void {
 
 function showTip(el: Element, at?: { x: number; y: number }): void {
   if (!tipEl) return;
-  if (shownFor !== el) { tipEl.innerHTML = el.getAttribute('data-tip') ?? ''; shownFor = el; }
+  if (shownFor !== el) { tipEl.innerHTML = loc(el.getAttribute('data-tip') ?? ''); shownFor = el; }
   tipEl.classList.add('on');
   const r = el.getBoundingClientRect();
   const tw = tipEl.offsetWidth, th = tipEl.offsetHeight, vw = document.documentElement.clientWidth, vh = window.innerHeight;

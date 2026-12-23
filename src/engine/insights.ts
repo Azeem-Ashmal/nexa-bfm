@@ -15,6 +15,7 @@
  *  - rising dependence: one payer's share of money in × how its payments are moving.
  * Across a bank's book, `bookLinks` finds counterparties that several customers share.
  */
+import { countryOf } from './country.js';
 import { addDays, addMonths, dayOfMonth, fromDay, monthOfDay, toDay } from './dates.js';
 import { classify } from './history.js';
 import { maxSafeLoan, TURNOVER_CAP_SHARE, type LendingLimits, type SafeLoan } from './loan.js';
@@ -289,7 +290,7 @@ function vatGap(m: Model, data: CustomerData): Insight | null {
     // only periods whose every month has a full statement: a missing month would look like missing sales
     .filter((r) => r.b <= m.asOf && r.a >= h.startDay && r.v.standardRatedSales > 0
       && Array.from({ length: 12 }, (_, i) => addMonths(monthOfDay(r.a), i)).filter((mk) => mk <= monthOfDay(r.b - 1)).every((mk) => held.has(mk)))
-    .map((r) => ({ ...r, bank: h.total('inflow', r.a, r.b) / 1.15 }))
+    .map((r) => ({ ...r, bank: h.total('inflow', r.a, r.b) / (1 + countryOf(data).vatRate) }))
     .filter((r) => r.bank > 0)
     .map((r) => ({ ...r, ratio: r.v.standardRatedSales / r.bank }));
   if (rows.length < 4) return null;

@@ -2,6 +2,7 @@
  * Where the business stands: the backward look. What came in, where it went, what is left, how steady it
  * is, how its debt is covered, and how far the forecast can be trusted.
  */
+import { countryOf } from './country.js';
 import { addMonths, fromDay, monthOfDay, type ISODate, type MonthKey } from './dates.js';
 import type { MonthRow } from './history.js';
 import type { Model } from './model.js';
@@ -129,7 +130,7 @@ export function position(data: CustomerData, m: Model, o: { debtCoverFloor?: num
     for (let mk = r.periodStart.slice(0, 7); mk <= r.periodEnd.slice(0, 7); mk = addMonths(mk, 1)) months.push(mk);
     if (!months.every((mk) => byMonth.get(mk)?.held)) continue;
     if (!last12.some((x) => x.month === months[months.length - 1])) continue;
-    bankNet += months.reduce((s, mk) => s + byMonth.get(mk)!.inflow, 0) / 1.15;
+    bankNet += months.reduce((s, mk) => s + byMonth.get(mk)!.inflow, 0) / (1 + countryOf(data).vatRate);
     declared += r.standardRatedSales;
     checked++;
   }
@@ -190,7 +191,7 @@ export function position(data: CustomerData, m: Model, o: { debtCoverFloor?: num
     debt: { seenMonthly: round(seenMonthly), bureauMonthly: round(bureauMonthly), unseen, serviceMonthly: round(serviceMonthly), cover: rnd(cover, 2) },
     vat: { gap: rnd(vatGap), returnsChecked: checked, overdue: m.vat.overdue, effectiveRate: round(m.vat.effectiveRate, 4) },
     payers: { largestShare: round(m.largestPayerShare, 3), largest: m.largestPayer, channels },
-    seasonality: Object.entries(m.events).map(([event, e]) => ({ event, factor: round(e.factor, 2), own: e.own === null ? null : round(e.own, 2), daysSeen: e.daysSeen })),
+    seasonality: Object.entries(m.events).filter(([event]) => countryOf(data).events.includes(event)).map(([event, e]) => ({ event, factor: round(e.factor, 2), own: e.own === null ? null : round(e.own, 2), daysSeen: e.daysSeen })),
     dataQuality: { grade, monthsHeld: heldCount, missingMonths: missing, accountLooksPrimary: primary, reasons, bandWidening },
     signals,
   };

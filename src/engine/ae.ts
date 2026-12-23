@@ -9,6 +9,7 @@ import { History } from './history.js';
 import { buildModel, type ModelMethod } from './model.js';
 import { simulateDaily } from './simulate.js';
 import { quantile, round } from './stats.js';
+import { countryOf } from './country.js';
 import { vatDueDay } from './schedule.js';
 import type { CustomerData } from './types.js';
 
@@ -18,7 +19,7 @@ export function asKnownOn(d: CustomerData, day: number): CustomerData {
     ...d,
     lines: d.lines.filter((l) => toDay(l.date) < day),
     periods: d.periods.filter((p) => toDay(p.from) < day).map((p) => ({ ...p, to: toDay(p.to) >= day ? fromDay(day - 1) : p.to })),
-    vatReturns: d.vatReturns.filter((r) => vatDueDay(toDay(r.periodEnd)) < day),
+    vatReturns: d.vatReturns.filter((r) => vatDueDay(toDay(r.periodEnd), countryOf(d)) < day),
   };
 }
 
