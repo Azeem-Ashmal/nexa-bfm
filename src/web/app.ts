@@ -1142,7 +1142,7 @@ function viewLoan(): string {
   const opt = (v: string, t: string, cur: string) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${t}</option>`;
   return `
   <h2>What would a loan do?</h2>
-  <p class="lead">Change the loan and the business's next 13 weeks and the whole loan term are run again, with and without it, on the same futures — so the difference is the loan, not luck.</p>
+  <p class="lead">Change the loan and the business's next 13 weeks and the whole loan term are run again, with and without it, on the same futures — so the difference is the loan, not luck. The money is taken as spent when it arrives, not left in the account as a cushion.</p>
   <div class="card" style="margin-bottom:14px">
     <div class="form">
       <label>Amount (SAR)<input id="l-amount" type="number" step="10000" min="10000" value="${loan.amount}"></label>

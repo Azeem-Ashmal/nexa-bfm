@@ -26,7 +26,7 @@ import { BAND_K } from './engine/simulate.js';
 import { longRun } from './engine/longrun.js';
 import { DEBT_COVER_FLOOR, termMonths, TURNOVER_CAP_SHARE } from './engine/loan.js';
 import { salesPerDay } from './engine/model.js';
-import { defaultLoan, instalment, isPayroll, isRent, isUtilities, NO_LEVERS, type LoanScenario, type Levers } from './engine/scenario.js';
+import { defaultLoan, instalment, isPayroll, isRent, isUtilities, loanCashIn, NO_LEVERS, type LoanScenario, type Levers } from './engine/scenario.js';
 import { scheduledPayments } from './engine/simulate.js';
 import { sameParty } from './engine/schedule.js';
 import { pathToReady } from './engine/ready.js';
@@ -96,8 +96,8 @@ export function trueChance(truths: TruePath[], lc: Float64Array, n: number, shif
   return bad / truths.length;
 }
 
-/** Cumulative loan cash by day offset: money in at the start, each instalment out. Same timing as simulate.ts. */
-export function loanCum(l: LoanScenario, cutoff: number, n: number): Float64Array {
+/** Cumulative loan cash by day offset: whatever is kept at the start, each instalment out. Same timing as simulate.ts. */
+export function loanCum(l: LoanScenario, cutoff: number, n: number, payoff = 0): Float64Array {
   const out = new Float64Array(n);
   if (l.amount <= 0) return out;
   const start = toDay(l.startDate);
@@ -109,7 +109,7 @@ export function loanCum(l: LoanScenario, cutoff: number, n: number): Float64Arra
     mk = addMonths(mk, 1);
   }
   const delta = new Float64Array(n);
-  if (start - cutoff >= 0 && start - cutoff < n) delta[start - cutoff]! += l.amount * (1 - l.feePct);
+  if (start - cutoff >= 0 && start - cutoff < n) delta[start - cutoff]! += loanCashIn(l, payoff);
   days.forEach((d, k) => { if (d - cutoff >= 0 && d - cutoff < n) delta[d - cutoff]! -= l.instalments?.[k] ?? pay; });
   let s = 0;
   for (let i = 0; i < n; i++) { s += delta[i]!; out[i] = s; }
@@ -270,11 +270,11 @@ function runPath(spec: (typeof SPECS)[number], variant: Variant, cutoffIso: stri
       return s;
     }, 0);
     const chanceAt = (amount: number, lv: Levers, loan: LoanScenario, payoff: number) => {
-      const lc = loanCum(scaled(loan, payoff + amount), cutoff, n);
+      const lc = loanCum(scaled(loan, payoff + amount), cutoff, n, payoff);
       let bad = 0;
       for (const t of truths) {
         for (let i = 0; i < n; i++) {
-          const b = t.bal[i]! - shift + lc[i]! - (i >= startI ? payoff : 0) + changeCum(t, i, lv, m.vat.effectiveRate).cash + refiCum(t, i);
+          const b = t.bal[i]! - shift + lc[i]! + changeCum(t, i, lv, m.vat.effectiveRate).cash + refiCum(t, i);
           if (b < limit) { bad++; break; }
         }
       }

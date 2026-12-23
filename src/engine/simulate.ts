@@ -8,7 +8,7 @@ import { nthSmallest } from './stats.js';
 import { addMonths, firstDayOfMonth, lastDayOfMonth, monthOfDay, weekday, type MonthKey } from './dates.js';
 import { dayFactor, growthMultiplier, type Model } from './model.js';
 import { Rng } from './rng.js';
-import { applyLevers, instalment, loanStartDay, NO_LEVERS, refinanced, type Levers, type LoanScenario } from './scenario.js';
+import { applyLevers, instalment, loanCashIn, loanStartDay, NO_LEVERS, refinanced, type Levers, type LoanScenario } from './scenario.js';
 import { occurrences, sameParty, type ScheduledPayment } from './schedule.js';
 import { fromDay } from './dates.js';
 
@@ -71,7 +71,7 @@ function seedOf(m: Model, opts: SimOptions): string {
 }
 
 interface LoanFlows {
-  /** Money in (net of fee) and payoff out, by day offset. */
+  /** Money that stays from the loan (none when it is spent on arrival), by day. */
   oneOff: Map<number, number>;
   instalmentDays: number[];
   /** Amount of each instalment, in step with instalmentDays. */
@@ -88,7 +88,7 @@ function loanFlows(m: Model, loan: LoanScenario | null | undefined): LoanFlows |
   const pay = instalment(loan);
   const ref = refinanced(m, loan);
   const oneOff = new Map<number, number>();
-  oneOff.set(start, loan.amount * (1 - loan.feePct) - ref.payoff);
+  oneOff.set(start, loanCashIn(loan, ref.payoff));
   const days: number[] = [];
   let mk = addMonths(monthOfDay(start), 1);
   for (let k = 0; k < loan.tenorMonths; k++) {

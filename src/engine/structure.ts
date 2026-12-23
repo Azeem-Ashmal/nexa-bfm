@@ -12,7 +12,7 @@
  * the present value at the loan's own rate equals the level schedule's. So a bigger amount comes from timing,
  * not from a cheaper loan.
  *
- * Speed: a working-capital loan only adds known cash to each future (money in at the start, instalments out),
+ * Speed: a working-capital loan only adds known cash to each future (whatever is kept at the start, instalments out),
  * and the range widening is a per-month stretch around the median, which a per-month shift passes straight
  * through. So the business is simulated once without the loan, and every shape and amount is read off those
  * same futures by adding its cash, month by month. A test checks this against running each loan in full.
@@ -20,7 +20,7 @@
 import { addMonths, firstDayOfMonth, lastDayOfMonth, monthOfDay } from './dates.js';
 import { termMonths, type LendingLimits, TURNOVER_CAP_SHARE, DEBT_COVER_FLOOR } from './loan.js';
 import { salesPerDay, type Model } from './model.js';
-import { instalment, loanStartDay, type LoanScenario } from './scenario.js';
+import { instalment, loanCashIn, loanStartDay, type LoanScenario } from './scenario.js';
 import { simulateMonthly, type MonthlySim } from './simulate.js';
 import { quantile, round } from './stats.js';
 
@@ -134,10 +134,10 @@ function seasonalWeights(sim: MonthlySim, payMonths: number[]): number[] | null 
  * Reads one shape and amount off the shared futures: chance of going past the limit, CVaR of the shortfall,
  * and the lowest median 12-month debt cover. `unitPays` is the schedule for one riyal lent.
  */
-export function evaluateOnFutures(m: Model, sim: MonthlySim, months: number, start: number, payIdx: number[], unitPays: number[], amount: number, feePct: number, level = 0.1) {
+export function evaluateOnFutures(m: Model, sim: MonthlySim, months: number, start: number, payIdx: number[], unitPays: number[], amount: number, terms: Pick<LoanScenario, 'feePct' | 'keptShare'>, level = 0.1) {
   const P = sim.paths, T = sim.months.length, K = Math.min(months, T);
   const flow = new Float64Array(K);
-  if (start < K) flow[start]! += amount * (1 - feePct);
+  if (start < K) flow[start]! += loanCashIn({ ...terms, amount });
   const pay = new Float64Array(K);
   payIdx.forEach((k, j) => { if (k < K) { flow[k]! -= amount * unitPays[j]!; pay[k]! += amount * unitPays[j]!; } });
   const limit = -m.overdraftLimit;
@@ -205,7 +205,7 @@ export function structureLoan(m: Model, template: LoanScenario, o: StructureOpti
     const { start, pays } = loanMonths(m, template, shape.tenorMonths, sim);
     const weights = shape.seasonal ? seasonalWeights(sim, pays) : null;
     const unit = shapedInstalments(template, shape, weights);
-    const ev = (amount: number) => evaluateOnFutures(m, sim, months, start, pays, unit, amount, template.feePct);
+    const ev = (amount: number) => evaluateOnFutures(m, sim, months, start, pays, unit, amount, template);
     const fails = (amount: number): ShapeResult['limitedBy'] | null => {
       const e = ev(amount);
       if (e.prob > limitChance) return 'cash';
