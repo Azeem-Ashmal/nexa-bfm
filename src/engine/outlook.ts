@@ -130,7 +130,7 @@ export function understand(question: string): Understood | null {
   }
   if (Object.keys(plan).length) return { go: 'afford', plan };
   if (has(/\b(owe|owes|owed|late|chase|invoices?)\b|pay(ing)? me|customers?\b/)) return { go: 'owed' };
-  if (has(/\b(bills?|due|vat|tax|rent|payroll|salar(y|ies)|zakat)\b|have to pay/)) return { go: 'due' };
+  if (has(/\b(bills?|due|vat|tax|rent|payroll|salar(y|ies)|zakat|paye|hmrc)\b|have to pay/)) return { go: 'due' };
   if (has(/\b(profit\w*|margin|losing money)\b|mak(e|ing) money|money go/)) return { go: 'profit' };
   if (has(/\b(sure|trust|accurate|reliable)\b/)) return { go: 'sure' };
   if (has(/\b(change|improve|fix|better|save|cut)\b/)) return { go: 'change' };

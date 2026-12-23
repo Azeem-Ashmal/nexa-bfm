@@ -6,6 +6,7 @@
 import {
   addMonths, dayInMonth, dayOfMonth, firstDayOfMonth, fromDay, lastDayOfMonth, monthOfDay, toDay, type ISODate,
 } from './dates.js';
+import { COUNTRIES, countryOf, type Country } from './country.js';
 import { classify, type FlowKey, type History } from './history.js';
 import { median } from './stats.js';
 import type { CustomerData } from './types.js';
@@ -191,12 +192,13 @@ export interface VatPlan {
   overdue: { periodEnd: ISODate; amount: number }[];
 }
 
-/** VAT is due by the last day of the month after the period ends. */
-export function vatDueDay(periodEnd: number): number {
-  return lastDayOfMonth(addMonths(monthOfDay(periodEnd), 1));
+/** The day VAT is due: in Saudi Arabia, the last day of the month after the period ends. */
+export function vatDueDay(periodEnd: number, country: Country = COUNTRIES.SA): number {
+  return country.vatDue(periodEnd);
 }
 
 export function vatPlan(data: CustomerData, history: History, horizonEnd: number): VatPlan {
+  const country = countryOf(data);
   const asOf = history.endDay;
   const filed = data.vatReturns
     .filter((r) => toDay(r.periodEnd) < asOf)
@@ -214,7 +216,7 @@ export function vatPlan(data: CustomerData, history: History, horizonEnd: number
     inflow += history.total('inflow', a, b);
   }
   const fromReturns = inflow > 0 && due > 0;
-  const effectiveRate = fromReturns ? due / inflow : (0.15 / 1.15) * 0.45;
+  const effectiveRate = fromReturns ? due / inflow : (country.vatRate / (1 + country.vatRate)) * 0.45;
 
   const vatPaid = history.lines.filter((l) => l.label === 'VAT payment' && l.moneyOut > 0);
   const isPaid = (r: { periodEnd: string; netVatDue: number }) =>
@@ -224,7 +226,7 @@ export function vatPlan(data: CustomerData, history: History, horizonEnd: number
   const overdue: VatPlan['overdue'] = [];
   for (const r of filed) {
     const pe = toDay(r.periodEnd);
-    const dd = vatDueDay(pe);
+    const dd = vatDueDay(pe, country);
     if (isPaid(r) || r.netVatDue <= 0) continue;
     if (dd < asOf) {
       // only flag recent misses; old ones are history, not a cash call
@@ -237,11 +239,14 @@ export function vatPlan(data: CustomerData, history: History, horizonEnd: number
   // periods not filed yet: continue the filing rhythm from the last return
   const months = data.vatFiling === 'monthly' ? 1 : 3;
   const last = filed[filed.length - 1];
-  let start = last ? toDay(last.periodEnd) + 1 : firstDayOfMonth(addMonths(monthOfDay(asOf), -months));
+  // no return held: the latest payment in the statement still shows which months the periods end in
+  const paidLast = last ? undefined : vatPaid.filter((l) => toDay(l.date) < asOf).sort((a, b) => (a.date < b.date ? 1 : -1))[0];
+  const settled = paidLast ? country.vatPeriodPaid(toDay(paidLast.date)) : null;
+  let start = last ? toDay(last.periodEnd) + 1 : settled !== null ? settled + 1 : firstDayOfMonth(addMonths(monthOfDay(asOf), -months));
   for (let k = 0; k < 80; k++) {
     const endMonth = addMonths(monthOfDay(start), months - 1);
     const end = lastDayOfMonth(endMonth);
-    const dd = vatDueDay(end);
+    const dd = vatDueDay(end, country);
     if (dd >= horizonEnd) break;
     if (dd >= asOf) {
       periods.push({

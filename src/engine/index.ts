@@ -5,6 +5,7 @@
  */
 import { addDays, fromDay, toDay, type ISODate } from './dates.js';
 import { forecast13, type Forecast13 } from './forecast.js';
+import { COUNTRIES, localise, type CountryId } from './country.js';
 import { assessLoan, maxSafeLoan, DEBT_COVER_FLOOR, TURNOVER_CAP_SHARE, type LoanAssessment, type SafeLoan } from './loan.js';
 import { longRun, type LongRun } from './longrun.js';
 import { buildModel, salesPerDay, type Model } from './model.js';
@@ -77,6 +78,7 @@ export { payerShock, eisenbergNoe, debtRank, type ContagionBook } from './contag
 export * as forecastChecks from './forecastchecks.js';
 
 export * from './types.js';
+export { countryOf, countryOfStatement, localise, say, type CountryId } from './country.js';
 export { assessLoan, maxSafeLoan, DEBT_COVER_FLOOR, type LoanAssessment, type SafeLoan } from './loan.js';
 export { pathToReady, type PathToReady, type ReadyStep } from './ready.js';
 export { findInsights, bookLinks, type Insight, type BookLink } from './insights.js';
@@ -107,6 +109,8 @@ export interface Drivers {
 }
 
 export interface Analysis {
+  /** Given when it is not Saudi Arabia. */
+  country?: CountryId;
   version: string;
   id: string;
   name: string;
@@ -185,7 +189,8 @@ export function quantView(m: Model, o: { paths: number; bandK: number; template:
     ?? (o.safeLoan ? attributeRisk(m, { paths: 300, bandK: o.bandK, loan: o.safeLoan, months: Math.min(36, o.safeLoan.tenorMonths + 6) }) : null);
   const phase = salesPhase(m);
   const cv = o.creditNow;
-  const macro = cv && cv.pd12m > 0 ? macroOverlay(cv.pd12m, cv.capital.correlation) : null;
+  // the macro scenarios are Saudi (oil, non-oil PMI), so they say nothing about another country
+  const macro = cv && cv.pd12m > 0 && m.country === 'SA' ? macroOverlay(cv.pd12m, cv.capital.correlation) : null;
   return { structure, attribution, salesPhase: phase, macro };
 }
 
@@ -270,7 +275,7 @@ export function analyse(input: CustomerData, asOf: ISODate, o: AnalyseOptions = 
     inputCheck: check,
   };
   const base = {
-    version: MODEL_VERSION, id: data.id, name: data.customer.name, industryLine: data.customer.industryLine,
+    version: MODEL_VERSION, id: data.id, ...(m.country === 'SA' ? {} : { country: m.country }), name: data.customer.name, industryLine: data.customer.industryLine,
     city: data.customer.city, asOf, position: pos, loanTemplate: template, drivers, bandK, method: m.method, audit, settingsSource,
   };
   if (pos.dataQuality.grade === 'None' || !check.usable) {
@@ -278,7 +283,7 @@ export function analyse(input: CustomerData, asOf: ISODate, o: AnalyseOptions = 
       calibration: null, creditNow: null, creditAtSafeLoan: null, seasonalSchedule: null, tripwire: null, defaultReasons: null, payers: null, payerDelay: null,
       noForecastReason: check.usable ? 'Fewer than 3 full months of statements are held, so there is no history to project from.'
         : check.problems.filter((p) => p.severity === 'stop').map((p) => p.message).join(' ') };
-    return { ...partial, brief: ownerBrief(partial as Analysis) };
+    return localise({ ...partial, brief: ownerBrief(partial as Analysis) }, data.country);
   }
   const fc = forecast13(m, { paths, bandK });
   const lr = longRun(m, o.longRunMonths ?? 36, { paths, bandK });
@@ -342,7 +347,7 @@ export function analyse(input: CustomerData, asOf: ISODate, o: AnalyseOptions = 
   const delay = payerDelay(m, fc, { paths, bandK });
   const full = { ...base, quant, payers: payers.length ? payers : null, payerDelay: delay, forecast: fc, longRun: lr, safeLoan: safe, plan, pathToReady: ready, insights, noForecastReason: null, nowcast, stress, expectedVsActual: ae, nexaSizingCheck,
     calibration, creditNow, creditAtSafeLoan, seasonalSchedule, tripwire, defaultReasons };
-  return { ...full, brief: ownerBrief(full as Analysis) };
+  return localise({ ...full, brief: ownerBrief(full as Analysis) }, data.country);
 }
 
 export function describeDrivers(m: Model): Drivers {
@@ -352,7 +357,7 @@ export function describeDrivers(m: Model): Drivers {
     growthBasis: m.growthBasis,
     weeklyWobble: round(m.sigmaWeek, 3),
     supplierShare: round(m.variableRatio, 3),
-    calendar: Object.entries(m.events).map(([event, e]) => ({ event, factor: round(e.factor, 2), own: e.own === null ? null : round(e.own, 2), industry: e.industry, daysSeen: e.daysSeen, credibility: round(e.credibility, 2) })),
+    calendar: Object.entries(m.events).filter(([event]) => COUNTRIES[m.country].events.includes(event)).map(([event, e]) => ({ event, factor: round(e.factor, 2), own: e.own === null ? null : round(e.own, 2), industry: e.industry, daysSeen: e.daysSeen, credibility: round(e.credibility, 2) })),
     parameterRisk: { levelSd: round(m.paramUncertainty.levelSd, 3), growthSd: round(m.paramUncertainty.growthSd, 3) },
     glm: m.glm ? {
       days: m.glm.days, dispersion: round(m.glm.dispersion, 2), serialInflation: round(m.glm.serialInflation, 2),

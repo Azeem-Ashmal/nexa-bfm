@@ -7,8 +7,9 @@
  * move towards its own figures as its history grows.
  */
 import {
-  EVENTS, eventOf, firstDayOfMonth, lastDayOfMonth, monthNumber, toDay, weekday, type CalendarEvent,
+  EVENTS, firstDayOfMonth, lastDayOfMonth, monthNumber, toDay, weekday, type CalendarEvent,
 } from './dates.js';
+import { COUNTRIES, countryOf, type CountryId } from './country.js';
 import { classify, History, OPERATING_RECEIPTS } from './history.js';
 import { detectRecurring, sameParty, vatPlan, type RecurringPattern, type VatPlan } from './schedule.js';
 import { clamp, mean, median, round, std } from './stats.js';
@@ -109,6 +110,7 @@ export interface GlmSummary {
 
 export interface Model {
   id: string;
+  country: CountryId;
   name: string;
   industryLine: string;
   asOf: number;
@@ -343,6 +345,7 @@ export function buildModel(data: CustomerData, asOf: number, opts: ModelOptions 
   const o: ModelOptions = typeof opts === 'number' ? { horizonDays: opts } : opts;
   const horizonDays = o.horizonDays ?? 366 * 5;
   const method = o.method ?? DEFAULT_METHOD;
+  const country = countryOf(data), cal = country.eventOf;
   const h = new History(data, asOf);
   const start = Math.max(h.startDay, asOf - 730);
   const receipts = detectReceipts(h, asOf);
@@ -362,22 +365,22 @@ export function buildModel(data: CustomerData, asOf: number, opts: ModelOptions 
   const covered = (d: number) => h.isCovered(d);
 
   // ---- calendar events, own evidence against a local baseline (45 days either side, no events)
-  const prior = o.priors === 'neutral' ? NEUTRAL_PRIOR : INDUSTRY_PRIORS[data.customer.industryLine] ?? DEFAULT_PRIOR;
+  const prior = o.priors === 'neutral' || !country.industryPriors ? NEUTRAL_PRIOR : INDUSTRY_PRIORS[data.customer.industryLine] ?? DEFAULT_PRIOR;
   const events = {} as Record<EventKey, EventPattern>;
   for (const e of EVENTS) {
     let inSum = 0, inN = 0, baseSum = 0, baseN = 0;
     for (let d = start; d < asOf; d++) {
-      if (!covered(d) || eventOf(d) !== e) continue;
+      if (!covered(d) || cal(d) !== e) continue;
       inSum += inflow[h.idx(d)]!;
       inN++;
     }
     if (inN >= 3) {
       const eventDays = new Set<number>();
-      for (let d = start; d < asOf; d++) if (eventOf(d) === e) eventDays.add(d);
+      for (let d = start; d < asOf; d++) if (cal(d) === e) eventDays.add(d);
       const seen = new Set<number>();
       for (const d0 of eventDays) {
         for (let d = d0 - 45; d <= d0 + 45; d++) {
-          if (d < start || d >= asOf || seen.has(d) || !covered(d) || eventOf(d) !== 'none') continue;
+          if (d < start || d >= asOf || seen.has(d) || !covered(d) || cal(d) !== 'none') continue;
           seen.add(d);
           baseSum += inflow[h.idx(d)]!;
           baseN++;
@@ -389,14 +392,14 @@ export function buildModel(data: CustomerData, asOf: number, opts: ModelOptions 
     events[e] = { factor: own === null ? prior[e] : w * own + (1 - w) * prior[e], own, industry: prior[e], daysSeen: own === null ? 0 : inN, credibility: w };
   }
   const eventF = (d: number) => {
-    const e = eventOf(d);
+    const e = cal(d);
     return e === 'none' ? 1 : events[e].factor;
   };
 
   // ---- weekday rhythm over the last 26 weeks of ordinary days
   const dowSum = new Array(7).fill(0), dowN = new Array(7).fill(0);
   for (let d = Math.max(start, asOf - 182); d < asOf; d++) {
-    if (!covered(d) || eventOf(d) !== 'none') continue;
+    if (!covered(d) || cal(d) !== 'none') continue;
     dowSum[weekday(d)] += inflow[h.idx(d)]!;
     dowN[weekday(d)]++;
   }
@@ -444,14 +447,14 @@ export function buildModel(data: CustomerData, asOf: number, opts: ModelOptions 
     const row = [1];
     const wd = weekday(d);
     for (let k = 1; k < 7; k++) row.push(wd === k ? 1 : 0);
-    const e = eventOf(d);
+    const e = cal(d);
     for (const ev of evCols) row.push(e === ev ? 1 : 0);
     if (useMonth) { const mn = monthNumber(d); for (let k = 2; k <= 12; k++) row.push(mn === k ? 1 : 0); }
     row.push((d - asOf) / 365);
     return row;
   };
   if (method === 'glm') {
-    const evCols = EVENTS.filter((e) => { let n = 0; for (let d = start; d < asOf; d++) if (covered(d) && eventOf(d) === e) n++; return n >= 3; });
+    const evCols = EVENTS.filter((e) => { let n = 0; for (let d = start; d < asOf; d++) if (covered(d) && cal(d) === e) n++; return n >= 3; });
     const fitOn = (arr: Float64Array) => {
       const X: number[][] = [], y: number[] = [], w: number[] = [];
       for (let d = start; d < asOf; d++) {
@@ -474,7 +477,7 @@ export function buildModel(data: CustomerData, asOf: number, opts: ModelOptions 
         const est = fit.beta[7 + j]!;
         let n = 0, occurrences = 0, last = -Infinity;
         for (let d = start; d < asOf; d++) {
-          if (!covered(d) || eventOf(d) !== e) continue;
+          if (!covered(d) || cal(d) !== e) continue;
           n++;
           if (d - last > 60) occurrences++;
           last = d;
@@ -717,7 +720,7 @@ export function buildModel(data: CustomerData, asOf: number, opts: ModelOptions 
   for (let d = asOf - 56; d < asOf; d++) recentInflows.push(d >= h.startDay ? inflowAll[h.idx(d)]! : 0);
 
   return {
-    id: data.id, name: data.customer.name, industryLine: data.customer.industryLine, asOf, history: h,
+    id: data.id, country: country.id, name: data.customer.name, industryLine: data.customer.industryLine, asOf, history: h,
     cash0: h.balanceOn(asOf - 1), overdraftLimit: data.customer.overdraftLimit,
     baseDaily: baseDaily * levelApplied, dowFactor, events, monthFactor, monthPatternConfirmed: monthPatternConfirmed || glmMonths, growthPerYear, growthBasis,
     weeklyResiduals, residualBlockDays: blockDays, sigmaWeek, sigmaMonth, variableRatio, variableRatioSd, variableWeeklySd, supplierDay, supplierLagDays, supplierWindowDays,
@@ -745,7 +748,7 @@ function classifyOut(l: { label: string; marks: string[] }): 'committed' | 'othe
 
 /** The expected-sales multiplier for a day: weekday × Ramadan/Eid × month. */
 export function dayFactor(m: Model, day: number): number {
-  const e = eventOf(day);
+  const e = COUNTRIES[m.country].eventOf(day);
   return m.dowFactor[weekday(day)]! * (e === 'none' ? 1 : m.events[e].factor) * m.monthFactor[monthNumber(day) - 1]!;
 }
 

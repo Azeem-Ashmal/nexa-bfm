@@ -3,6 +3,7 @@
  * model and run with the same random draws as the plain forecast, so a difference between two results
  * comes from the change, not from chance.
  */
+import { COUNTRIES } from './country.js';
 import { addDays, fromDay, toDay, type ISODate } from './dates.js';
 import type { Model } from './model.js';
 import { sameParty, type RecurringPattern } from './schedule.js';
@@ -88,7 +89,7 @@ export const NO_LEVERS: Levers = {
 
 export function defaultLoan(m: Model): LoanScenario {
   return {
-    amount: 0, tenorMonths: 24, annualRate: 0.1, rateType: 'flat', feePct: 0.01,
+    amount: 0, tenorMonths: 24, ...COUNTRIES[m.country].loan,
     startDate: addDays(fromDay(m.asOf), 14), instalmentDay: 27, use: 'working-capital',
     salesUpliftPct: 0, rampMonths: 6, extraMonthlyCosts: 0, refinanceLenders: [],
   };

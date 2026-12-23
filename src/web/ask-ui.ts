@@ -12,8 +12,9 @@ import {
 } from '../engine/index.js';
 import { toDay } from '../engine/dates.js';
 import { FORECAST_PATHS } from './compute.js';
+import { loc } from './local.js';
 
-// ---------- words and numbers. The currency sits in one place, ready for another country.
+// ---------- words and numbers. Text is written in Saudi terms; `loc` swaps them for a business from another country.
 const CUR = 'SAR';
 const esc = (s: unknown) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const n0 = (x: number) => Math.round(x).toLocaleString('en-US').replace('-', '−');
@@ -134,7 +135,7 @@ function curve(svg: SVGSVGElement | null, c: CurveOptions = {}): void {
   const edge = (key: 'p10' | 'p90') => f.weeks.map((w, i) => `${x(i + n).toFixed(1)} ${y(w[key]).toFixed(1)}`);
   const low = Math.max(0, f.weeks.findIndex((w) => w.weekStart === tightWeek())), lx = x(low + n), ly = y(pts[low]!);
   const every = W < 520 ? 4 : 2, stamp = (i: number) => (i < n ? hist[i]?.weekStart ?? V.a.asOf : f.weeks[i - n]!.weekStart);
-  svg.innerHTML = `
+  svg.innerHTML = loc(`
     ${c.hero ? `<path d="${line(all, 0)}L${x(last)} ${H}L${x(0)} ${H}Z" fill="#fff" opacity=".13"/>` : ''}
     <path d="M${edge('p90').join('L')}L${edge('p10').reverse().join('L')}Z" fill="${main}" opacity="${c.hero ? 0.2 : 0.15}"/>
     ${wallShown ? `<line x1="0" x2="${W}" y1="${y(-od)}" y2="${y(-od)}" stroke="${ink}" stroke-width="1.5" stroke-dasharray="5 5"/><text x="${W - 14}" y="${y(-od) - 7}" text-anchor="end" fill="${ink}">${od ? `overdraft limit −${n0(od)}` : 'zero'}</text>` : ''}
@@ -144,7 +145,7 @@ function curve(svg: SVGSVGElement | null, c: CurveOptions = {}): void {
     ${c.alt ? `<path d="${line([past[n - 1]!, ...c.alt], n - 1)}" fill="none" stroke="var(--q-watch)" stroke-width="4" stroke-dasharray="7 5" stroke-linejoin="round"/>` : ''}
     ${c.chosen !== undefined ? `<rect x="${x(c.chosen + n) - 13}" y="${T - 6}" width="26" height="${H - B - T + 6}" rx="8" fill="${main}" opacity=".16"/><circle cx="${x(c.chosen + n)}" cy="${y(pts[c.chosen]!)}" r="7" fill="${main}"/>`
       : c.alt ? '' : `<circle cx="${lx}" cy="${ly}" r="6.5" fill="${main}"/><text class="q-mark" x="${lx}" y="${ly < H - B - 44 ? ly + 24 : ly - 14}" text-anchor="${lx > W - 130 ? 'end' : lx < 130 ? 'start' : 'middle'}" fill="${ink}">${V.o.breach && pts[low]! < -od ? 'past the limit' : 'lowest'}, ${k(pts[low]!)}</text>`}
-    ${all.map((_, i) => (i % every === 0 && i < last ? `<text x="${x(i)}" y="${H - 9}" text-anchor="${i ? 'middle' : 'start'}" fill="${ink}" opacity=".85">${day(stamp(i))}</text>` : '')).join('')}`;
+    ${all.map((_, i) => (i % every === 0 && i < last ? `<text x="${x(i)}" y="${H - 9}" text-anchor="${i ? 'middle' : 'start'}" fill="${ink}" opacity=".85">${day(stamp(i))}</text>` : '')).join('')}`);
   const { onPick } = c;
   if (onPick) svg.onclick = (e) => { const at = ((e.clientX - svg.getBoundingClientRect().left - 14) / (W - 28)) * last - n; onPick(Math.max(0, Math.min(pts.length - 1, Math.round(at)))); };
 }
@@ -337,9 +338,9 @@ function showWeek(i: number): void {
   V.week = Math.max(0, Math.min(f.weeks.length - 1, i));
   const w = f.weeks[V.week]!, b = o.bills[V.week]!, from = V.week ? f.weeks[V.week - 1]!.p50 : cash();
   curve($('#q-c'), { chosen: V.week, height: phone() ? 230 : 290, past: phone() ? 3 : 6, onPick: showWeek });
-  $('#q-week')!.innerHTML = `<div class="q-weekbar"><button type="button" data-q-week="-1" aria-label="Week before" ${V.week ? '' : 'disabled'}>‹</button><h2>${day(w.weekStart)} to ${day(plus(w.weekStart, 6))}${b.tightest ? ', your tightest week' : ''}</h2><button type="button" data-q-week="1" aria-label="Week after" ${V.week < f.weeks.length - 1 ? '' : 'disabled'}>›</button></div>
+  $('#q-week')!.innerHTML = loc(`<div class="q-weekbar"><button type="button" data-q-week="-1" aria-label="Week before" ${V.week ? '' : 'disabled'}>‹</button><h2>${day(w.weekStart)} to ${day(plus(w.weekStart, 6))}${b.tightest ? ', your tightest week' : ''}</h2><button type="button" data-q-week="1" aria-label="Week after" ${V.week < f.weeks.length - 1 ? '' : 'disabled'}>›</button></div>
     <div class="q-flow"><div>Starts with<b>${k(from)}</b></div><div>Comes in<b class="good">${k(w.moneyIn)}</b></div><div>Goes out<b>${k(w.moneyOut)}</b></div><div>Ends with about<b class="${w.p50 < -f.overdraftLimit ? 'concern' : ''}">${k(w.p50)}</b></div></div>
-    <p>${b.items.length ? `Known bills: ${b.items.slice(0, 5).map((x) => `${esc(x.label)} ${n0(x.amount)}`).join(', ')}.` : 'No large bills this week.'} In a cautious case it ends with ${sar(w.p10)}.</p>`;
+    <p>${b.items.length ? `Known bills: ${b.items.slice(0, 5).map((x) => `${esc(x.label)} ${n0(x.amount)}`).join(', ')}.` : 'No large bills this week.'} In a cautious case it ends with ${sar(w.p10)}.</p>`);
 }
 
 interface PlanOption { id: keyof AffordInput; name: string; start: number; show: (v: number) => string; min?: number; max?: number; step?: number; note?: string }
@@ -366,7 +367,7 @@ function showPlan(): void {
   const el = $('#q-plan');
   if (!el) return;
   if (!Object.keys(V.plan).length) {
-    el.innerHTML = `<div><p class="q-word">Pick a plan</p><p class="q-sub">Switch on one or more, then move the slider. The answer changes as you do.</p></div><div>${chartBox('Cash as things are')}</div>`;
+    el.innerHTML = loc(`<div><p class="q-word">Pick a plan</p><p class="q-sub">Switch on one or more, then move the slider. The answer changes as you do.</p></div><div>${chartBox('Cash as things are')}</div>`);
     curve($('#q-c'), { height: 210, past: 3 });
     return;
   }
@@ -378,7 +379,7 @@ function showPlan(): void {
     tight: ['Tight', 'watch', `You stay above ${wall}, but in a cautious case you drop below ${CUSHION_WEEKS} weeks of bills.`],
     yes: ['Yes', 'good', `Even in a cautious case you keep ${CUSHION_WEEKS} weeks of bills in the bank.`],
   }[r.verdict] as [string, string, string];
-  el.innerHTML = `<div><p class="q-word ${tone}">${word}</p><p class="q-sub">${why}</p><ul class="q-list">${row('Lowest point, 13 weeks', `${k(f.lowest.p50)} → ${k(r.forecast.lowest.p50)}`)}${row('In the bank in a year', `${k(r.cashInYearNow)} → ${k(r.cashInYear)}`)}</ul></div><div>${chartBox('Cash as things are, and with the plan')}<p class="q-note">Solid: as things are. Dashed: with your plan.</p></div>`;
+  el.innerHTML = loc(`<div><p class="q-word ${tone}">${word}</p><p class="q-sub">${why}</p><ul class="q-list">${row('Lowest point, 13 weeks', `${k(f.lowest.p50)} → ${k(r.forecast.lowest.p50)}`)}${row('In the bank in a year', `${k(r.cashInYearNow)} → ${k(r.cashInYear)}`)}</ul></div><div>${chartBox('Cash as things are, and with the plan')}<p class="q-note">Solid: as things are. Dashed: with your plan.</p></div>`);
   curve($('#q-c'), { height: 230, past: 3, alt: r.forecast.weeks.map((w) => w.p50) });
 }
 
@@ -402,9 +403,9 @@ function showLoan(): void {
   if (!el || !V.loan) return;
   const as = assess(V.loan), { impact } = as, pay = impact.monthlyInstalment, left = room(), top = Math.max(pay, left ?? 0);
   const [word, tone, why] = loanSays(as);
-  el.innerHTML = `<div><p class="q-word ${tone}">${word}</p><p class="q-sub">${esc(why)}</p></div>
+  el.innerHTML = loc(`<div><p class="q-word ${tone}">${word}</p><p class="q-sub">${esc(why)}</p></div>
     <div class="q-cmp"><span>You would repay each month</span><span><i class="q-bar ${tone}" style="width:${pc(pay, top)}%"></i></span><b>${n0(pay)}</b>
-    ${left === null ? '' : `<span>Room a lender would see</span><span><i class="q-bar" style="width:${pc(left, top)}%"></i></span><b>${left > 0 ? n0(left) : 'none'}</b>`}<span>Cost of the loan</span><span></span><b>${n0(impact.totalProfit)}</b></div>`;
+    ${left === null ? '' : `<span>Room a lender would see</span><span><i class="q-bar" style="width:${pc(left, top)}%"></i></span><b>${left > 0 ? n0(left) : 'none'}</b>`}<span>Cost of the loan</span><span></span><b>${n0(impact.totalProfit)}</b></div>`);
 }
 
 const reachTop = () => Math.max(cap(), routeOf()?.reach ?? 0, 1);
@@ -415,8 +416,8 @@ function showReach(): void {
   const mix = on === key(r.ids) ? { safeLoan: r.reach, surplus: r.build!.at(-1)!.surplus } : on ? r.combos?.find((c) => key(c.ids) === on) : { safeLoan: r.start?.safeLoan ?? today, surplus: r.start?.surplus ?? 0 };
   const invoices = r.build!.filter((x) => V.route.has(x.id)).reduce((t, x) => t + x.alsoLends, 0);
   bar.style.width = `${pc(mix?.safeLoan ?? 0, reachTop())}%`;
-  $('#q-reach-text')!.innerHTML = !mix ? 'This mix was not measured. Switch another change on or off.'
-    : `${mix.safeLoan > 0 ? `With ${on ? 'these' : 'none of these'}, you could carry about <b>${sar(mix.safeLoan)}</b>${on ? `, against ${today > 0 ? sar(today) : 'none'} today` : ''}.` : !on ? `No room for a loan as things are. Trading cash in the weakest year is <b>${sar(r.start?.surplus ?? 0)}</b>.` : `Still no room for a loan. Trading cash in the weakest year goes from <b>${sar(r.start?.surplus ?? 0)}</b> to <b>${sar(mix.surplus)}</b>.`}${invoices ? ` Plus up to <b>${sar(invoices)}</b> against your unpaid invoices.` : ''}`;
+  $('#q-reach-text')!.innerHTML = loc(!mix ? 'This mix was not measured. Switch another change on or off.'
+    : `${mix.safeLoan > 0 ? `With ${on ? 'these' : 'none of these'}, you could carry about <b>${sar(mix.safeLoan)}</b>${on ? `, against ${today > 0 ? sar(today) : 'none'} today` : ''}.` : !on ? `No room for a loan as things are. Trading cash in the weakest year is <b>${sar(r.start?.surplus ?? 0)}</b>.` : `Still no room for a loan. Trading cash in the weakest year goes from <b>${sar(r.start?.surplus ?? 0)}</b> to <b>${sar(mix.surplus)}</b>.`}${invoices ? ` Plus up to <b>${sar(invoices)}</b> against your unpaid invoices.` : ''}`);
 }
 
 function monthBars(ms: Analysis['position']['months']): void {
@@ -473,9 +474,9 @@ function draw(): void {
   const root = $('.q-app'), main = $('#q-main');
   if (!root || !main) return;
   root.classList.toggle('home', page === 'home');
-  $('#q-list')!.innerHTML = QUESTIONS.map((x) => { const [t, tone] = x.a(); return `${x.group ? `<p>${x.group}</p>` : ''}<button type="button" data-q="${x.id}" ${x.id === page ? 'aria-current="page"' : ''}><b>${x.q}</b><span class="${tone ?? ''}">${esc(t)}</span></button>`; }).join('');
+  $('#q-list')!.innerHTML = loc(QUESTIONS.map((x) => { const [t, tone] = x.a(); return `${x.group ? `<p>${x.group}</p>` : ''}<button type="button" data-q="${x.id}" ${x.id === page ? 'aria-current="page"' : ''}><b>${x.q}</b><span class="${tone ?? ''}">${esc(t)}</span></button>`; }).join(''));
   const p = PAGES[page]();
-  main.innerHTML = p.html;
+  main.innerHTML = loc(p.html);
   p.after?.();
 }
 
@@ -491,9 +492,9 @@ export function renderAsk(el: HTMLElement, id: string, a: Analysis, data: Custom
     lastAnalysis = a; asked = '';
   }
   page = hashPage();
-  el.innerHTML = `<div class="q-app"><nav aria-label="Your questions"><form id="q-form"><input id="q-text" autocomplete="off" enterkeyhint="go" placeholder="Can I hire someone?" aria-label="Ask about your money"><button class="q-btn">Ask</button></form>
+  el.innerHTML = loc(`<div class="q-app"><nav aria-label="Your questions"><form id="q-form"><input id="q-text" autocomplete="off" enterkeyhint="go" placeholder="Can I hire someone?" aria-label="Ask about your money"><button class="q-btn">Ask</button></form>
     <p id="q-hint" aria-live="polite">${HINT}</p><div id="q-list"></div>
-    <div class="q-more"><button class="q-link" type="button" data-q="summary">Share a one-page summary</button><button class="q-link" type="button" data-q="start">Use my own numbers</button></div></nav><div id="q-main" tabindex="-1"></div></div>`;
+    <div class="q-more"><button class="q-link" type="button" data-q="summary">Share a one-page summary</button><button class="q-link" type="button" data-q="start">Use my own numbers</button></div></nav><div id="q-main" tabindex="-1"></div></div>`);
   draw();
   return true;
 }
@@ -526,9 +527,9 @@ export function wireAsk(el: HTMLElement, h: AskHooks): void {
       const v = range ? Number(range.value) : o.start;
       setPlan(o.id, box.checked, v);
       opt.classList.toggle('off', !box.checked);
-      opt.querySelector('output')!.textContent = o.show(v);
+      opt.querySelector('output')!.textContent = loc(o.show(v));
       soon(showPlan);
-    } else if (t.id === 'q-amount' && V.loan) { V.loan.amount = Number(t.value); V.loan.chosen = true; $('#q-amount-out')!.textContent = sar(V.loan.amount); soon(showLoan); }
+    } else if (t.id === 'q-amount' && V.loan) { V.loan.amount = Number(t.value); V.loan.chosen = true; $('#q-amount-out')!.textContent = loc(sar(V.loan.amount)); soon(showLoan); }
     else if (t.dataset.qRoute) { if (t.checked) V.route.add(t.dataset.qRoute); else V.route.delete(t.dataset.qRoute); showReach(); }
   });
   const follow = () => { if (shown() && hashPage() !== page) { page = hashPage(); asked = ''; draw(); window.scrollTo(0, 0); } };

@@ -9,6 +9,7 @@
  *   Bank's customer file / Wathq        → customer
  *   Case questions (Application date)   → asOf
  */
+import type { CountryId } from './country.js';
 import type { ISODate } from './dates.js';
 
 /** The 27 labels of Nexa's statement line type, plus the label a line gets when no rule matches. */
@@ -115,6 +116,8 @@ export interface NexaContext {
 
 export interface CustomerData {
   id: string;
+  /** Holidays, VAT and wording to use (country.ts). Saudi Arabia when absent. */
+  country?: CountryId;
   customer: CustomerFile;
   lines: StatementLine[];
   periods: StatementPeriod[];
