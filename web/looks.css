@@ -166,3 +166,4 @@ body { transition: filter .18s ease, opacity .18s ease; }
 [data-look=glass] .look-switch button { color: var(--muted); }
 [data-look=glass] .look-switch button:hover { color: var(--ink); }
 [data-look=glass] .look-switch button[aria-pressed=true]:not(.ls-sound) { background: rgba(99, 219, 230, .22); color: #e9fdff; box-shadow: inset 0 0 0 1px rgba(99, 219, 230, .45); }
+[data-look=bright] .country button[aria-pressed=true] { background: #121316; } [data-look=glass] .country button[aria-pressed=true] { background: var(--accent); color: #04161a; }
