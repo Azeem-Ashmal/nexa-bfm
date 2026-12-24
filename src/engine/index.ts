@@ -78,7 +78,7 @@ export { payerShock, eisenbergNoe, debtRank, type ContagionBook } from './contag
 export * as forecastChecks from './forecastchecks.js';
 
 export * from './types.js';
-export { countryOf, countryOfStatement, localise, say, type CountryId } from './country.js';
+export { countryOf, countryOfStatement, localise, say, signsOf, type CountryId } from './country.js';
 export { assessLoan, maxSafeLoan, DEBT_COVER_FLOOR, type LoanAssessment, type SafeLoan } from './loan.js';
 export { pathToReady, type PathToReady, type ReadyStep } from './ready.js';
 export { findInsights, bookLinks, type Insight, type BookLink } from './insights.js';

@@ -298,6 +298,7 @@ async function buildPicker(selectId?: string): Promise<string> {
 }
 
 const hooks: Hooks = {
+  wrap: wrapTables,
   get mocks() { return mocks; },
   async refresh(selectId) {
     const before = ($('#business') as HTMLSelectElement).value;
@@ -507,7 +508,7 @@ function fadeTabEdges(): void {
 function render(): void {
   document.querySelectorAll<HTMLButtonElement>('.tabwrap button').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
   moveThumb();
-  if (tab === 'manage') { void renderManage($('#main'), hooks).then(() => { wrapTables($('#main')); enter($('#main')); }); return; }
+  if (tab === 'manage') { void renderManage($('#main'), hooks).then(() => enter($('#main'))); return; }
   if (!state) return;
   const { a } = state;
   if (askOn() && tab === 'stand') { hideTip(); if (renderAsk($('#main'), ($('#business') as HTMLSelectElement).value, a, state.data)) return; }

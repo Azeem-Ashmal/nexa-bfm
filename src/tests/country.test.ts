@@ -2,10 +2,10 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { COUNTRIES, countryOfStatement, easter, localise, say, ukHolidays } from '../engine/country.js';
+import { COUNTRIES, countryOfStatement, easter, localise, say, signsOf, ukHolidays } from '../engine/country.js';
 import { fromDay, toDay } from '../engine/dates.js';
 import { analyse } from '../engine/index.js';
-import { autoLabel, parseNumber } from '../engine/ingest.js';
+import { autoLabel, parseNumber, relabel } from '../engine/ingest.js';
 import { buildModel } from '../engine/model.js';
 import { vatDueDay } from '../engine/schedule.js';
 import type { CustomerData } from '../engine/types.js';
@@ -86,4 +86,21 @@ test('a UK business gets a UK answer throughout; the Saudi one is byte for byte 
   assert.equal(uk.loanTemplate.rateType, 'reducing');
   const m = buildModel({ ...grocer(), country: 'GB' }, toDay('2026-12-01'));
   assert.ok(m.vat.periods.every((p) => fromDay(p.dueDay).endsWith('-07')));
+});
+
+test('the reason for a guess names what the statement says, and a plain one gives none', () => {
+  assert.deepEqual(signsOf('01/02/2026,FASTER PAYMENT ACME\n02/02/2026,HMRC VAT', 'GB'), ['HMRC', 'Faster Payments']);
+  assert.deepEqual(signsOf('SADAD BILL', 'SA'), ['SADAD']);
+  // every guess can say why
+  for (const t of ['GBP a\nGBP b', '£1 £2', 'FPI X\nFPO Y', 'PAYE NATIONAL INSURANCE', 'SORT CODE 1 BACS']) assert.ok(signsOf(t, countryOfStatement(t)!).length > 0, t);
+  for (const t of ['SAR 10', 'MADA POS', 'WPS', 'EJAR', 'zakat', 'riyal', 'راتب', 'GOSI', 'ZATCA']) assert.ok(signsOf(t, countryOfStatement(t)!).length > 0, t);
+});
+
+test('changing the country labels the lines again, keeps labels that came with the file, and can be undone', () => {
+  const line = (description: string, moneyOut: number, label?: string) => ({ date: '2026-03-02', account: 'A', description, counterparty: '', moneyIn: 0, moneyOut, balance: 0, ...autoLabel(description, '', 0, moneyOut, 'SA'), ...(label ? { label } : {}) }) as CustomerData['lines'][number];
+  const sa = [line('HMRC VAT', 900), line('HMRC PAYE', 400), line('ACME LTD', 50, 'Rent')];
+  const uk = relabel(sa, 'SA', 'GB');
+  assert.deepEqual(uk.map((l) => l.label), ['VAT payment', autoLabel('HMRC PAYE', '', 0, 400, 'GB').label, 'Rent']);
+  assert.notDeepEqual(uk, sa);
+  assert.deepEqual(relabel(uk, 'GB', 'SA'), sa);
 });

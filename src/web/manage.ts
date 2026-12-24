@@ -3,10 +3,10 @@
  * VAT returns and credit report, and fix its profile. Everything is read and kept in this browser.
  */
 import {
-  derivePeriods, detectColumns, detectDateOrder, labelBreakdown, parseCsv, parseDate, parseNumber, readBureau, readStatement, readVat,
+  derivePeriods, detectColumns, detectDateOrder, labelBreakdown, parseCsv, parseDate, parseNumber, readBureau, readStatement, readVat, relabel,
   type BusinessProfile, type ColumnMap, type DateOrder, type Field, type Table,
 } from '../engine/ingest.js';
-import { countryOfStatement, say, type CountryId } from '../engine/country.js';
+import { countryOfStatement, say, signsOf, type CountryId } from '../engine/country.js';
 import { INDUSTRY_LINES } from '../engine/model.js';
 import { toDay } from '../engine/dates.js';
 import type { CustomerData } from '../engine/types.js';
@@ -21,6 +21,8 @@ export interface Hooks {
   /** Open the analysis for a business. */
   open(id: string): void;
   current(): string;
+  /** Let wide tables scroll inside the page, each time it is drawn again. */
+  wrap(el: HTMLElement): void;
 }
 
 const nf = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
@@ -34,8 +36,11 @@ let flash: { tone: 'good' | 'concern'; text: string } | null = null;
 /** A file chosen for a statement, waiting for the person to confirm which column is which. */
 interface Pending {
   businessId: string;
-  /** The country the file's own words point to, or null when they point to none. */
+  /** The country choice, asked once: with the statement that settles it. Null before anyone, or the file's own words, has chosen. */
   country: CountryId | null;
+  askCountry: boolean;
+  /** Why that country is chosen, or why none is. */
+  why: string;
   fileName: string;
   size: number;
   table: Table;
@@ -63,7 +68,10 @@ export async function renderManage(el: HTMLElement, hooks: Hooks): Promise<void>
   if (view.v === 'detail' && !stale) view = { v: 'list' };
   el.innerHTML = view.v === 'list' ? await listHtml(hooks) : view.v === 'new' ? newHtml() : await detailHtml(view.id, hooks);
   flash = null;
+  hooks.wrap(el);
   wire(el, hooks);
+  // straight from a dropped statement: open at the country, not at the empty profile above it
+  if (reveal) { reveal = false; requestAnimationFrame(() => el.querySelector('.country')?.scrollIntoView({ block: 'start' })); }
 }
 
 // ---------------------------------------------------------------- list
@@ -93,15 +101,29 @@ async function listHtml(hooks: Hooks): Promise<string> {
 
 const flashHtml = () => (flash ? `<div class="card flash ${flash.tone}">${esc(flash.text)}</div>` : '');
 
+// ---------------------------------------------------------------- country
+
+const COUNTRY_NAMES: [CountryId, string][] = [['GB', 'United Kingdom'], ['SA', 'Saudi Arabia']];
+const COUNTRY_USES: Record<CountryId, string> = { GB: 'BFM will use pounds, UK VAT and UK bank holidays.', SA: 'BFM will use riyals, Saudi VAT and the Saudi calendar.' };
+/** A business is settled once it has a country, or statement lines read before BFM asked (those are Saudi). */
+const settled = (rec: BusinessRecord) => !!rec.profile.country || rec.documents.some((d) => d.lines?.length);
+
+function countryHtml(p: Pending): string {
+  return `<fieldset class="country"><legend>Where is this business?</legend>
+    <div>${COUNTRY_NAMES.map(([id, name]) => `<button type="button" data-act="country" data-id="${id}" aria-pressed="${p.country === id}">${name}</button>`).join('')}</div>
+    <p id="country-why">${p.why}${p.country ? ` ${COUNTRY_USES[p.country]}` : ''}</p></fieldset>`;
+}
+
 // ---------------------------------------------------------------- profile form
 
 const blank = (): BusinessProfile => ({ name: '', crNumber: '', industryLine: 'Other', city: '', establishmentDate: '', overdraftLimit: 0, owners: [], relatedParties: [], vatFiling: 'quarterly' });
 
-function profileForm(p: BusinessProfile, idp: string): string {
+function profileForm(p: BusinessProfile, idp: string, isSettled: boolean): string {
   const lines = [...INDUSTRY_LINES, 'Other'];
   const known = lines.includes(p.industryLine) ? p.industryLine : 'Other';
   return `<div class="form">
     <label>Business name<input id="${idp}name" value="${esc(p.name)}" required></label>
+    <label>Country<select id="${idp}country">${isSettled ? '' : `<option value=""${p.country ? '' : ' selected'}>Read it from the statement</option>`}${COUNTRY_NAMES.map(([id, name]) => `<option value="${id}"${(p.country ?? (isSettled ? 'SA' : '')) === id ? ' selected' : ''}>${name}</option>`).join('')}</select></label>
     <label>CR number<input id="${idp}cr" value="${esc(p.crNumber)}"></label>
     <label>Industry<select id="${idp}industry">${lines.map((l) => `<option${l === known ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
     <label>City<input id="${idp}city" value="${esc(p.city)}"></label>
@@ -126,13 +148,14 @@ function readProfile(idp: string, root: ParentNode = document): BusinessProfile 
   return {
     name: v('name').trim() || 'Untitled business', crNumber: v('cr').trim(), industryLine: v('industry'), city: v('city').trim(), establishmentDate: v('est'),
     overdraftLimit: Math.max(0, Number(v('od')) || 0), owners, relatedParties: v('related').split('\n').map((l) => l.trim()).filter(Boolean), vatFiling: v('vat') as 'monthly' | 'quarterly',
+    country: (v('country') || undefined) as CountryId | undefined,
   };
 }
 
 function newHtml(): string {
   return `<h2>Add a business</h2>
   <p class="lead">Start with the basics. Next you will upload its documents.</p>
-  <div class="card">${profileForm(blank(), 'n-')}
+  <div class="card">${profileForm(blank(), 'n-', false)}
     <p style="margin:16px 0 0"><button class="btn" data-act="create">Create and add documents</button> <button class="btn ghost" data-act="list">Cancel</button></p></div>
   <div class="card" style="margin-top:16px"><h3>Or start from a full business file</h3>
     <p class="small" style="margin-top:0">A JSON file in the engine's own format (as <code>data/*.json</code>): profile, statement lines with labels, VAT returns and credit report together.</p>
@@ -146,6 +169,8 @@ const KIND_NAMES: Record<DocKind, string> = { statement: 'Bank statement', vat: 
 async function detailHtml(id: string, hooks: Hooks): Promise<string> {
   const rec = (await getBusiness(id))!;
   const { data, notes } = dataOf(rec);
+  const choosing = pending && pending.businessId === id && pending.askCountry ? pending : null;
+  const profile = choosing ? { ...rec.profile, country: choosing.country ?? undefined } : rec.profile;
   const months = new Set(data.lines.map((l) => l.date.slice(0, 7)));
   const heldDays = data.periods.reduce((n, p) => n + toDay(p.to) - toDay(p.from) + 1, 0);
   const labels = labelBreakdown(data.lines);
@@ -159,7 +184,7 @@ async function detailHtml(id: string, hooks: Hooks): Promise<string> {
   <p class="lead">Upload its documents below. Every screen then works from them. Figures are only as good as what is uploaded: months with no statement are left out, never counted as zero.</p>
   ${flashHtml()}
   <div class="grid half">
-    <div class="card"><h3>Profile</h3>${say(profileForm(rec.profile, 'p-'), rec.profile.country)}<p style="margin:14px 0 0"><button class="btn" data-act="saveprofile">Save profile</button></p></div>
+    <div class="card"><h3>Profile</h3>${say(profileForm(profile, 'p-', settled(rec)), profile.country)}<p style="margin:14px 0 0"><button class="btn" data-act="saveprofile">Save profile</button></p></div>
     <div class="card"><h3>What is held</h3>
       <table><tbody>
         <tr><td>Statement lines</td><td>${nf.format(data.lines.length)}</td></tr>
@@ -177,11 +202,11 @@ async function detailHtml(id: string, hooks: Hooks): Promise<string> {
   </div>
   <div class="card" style="margin-top:16px"><h3>Documents</h3>
     ${rec.documents.length ? `<table><thead><tr><th>File</th><th>Type</th><th>Read</th><th>Added</th><th></th></tr></thead><tbody>${docs}</tbody></table>` : '<p style="margin-top:0">Nothing uploaded yet.</p>'}
-    ${pending && pending.businessId === id ? mappingHtml(pending) : addDocHtml()}
+    ${pending && pending.businessId === id ? mappingHtml(pending) : say(addDocHtml(), profile.country)}
   </div>
-  ${labels.length ? `<div class="card" style="margin-top:16px"><h3>How the statement lines were labelled</h3>
+  ${labels.length ? say(`<div class="card" style="margin-top:16px"><h3>How the statement lines were labelled</h3>
     <p class="small" style="margin-top:0">${auto ? 'No Nexa labels came with the file, so lines were labelled by keyword rules. Check that money in and the big costs sit under the right heading; if not, add <b>label</b> and <b>marks</b> columns to the file, or tell the owners of the rules.' : 'Labels as read from the files.'}</p>
-    <table><thead><tr><th>Label</th><th>Lines</th><th>Money moved (SAR)</th></tr></thead><tbody>${labels.map((l) => `<tr><td>${esc(l.label)}</td><td>${nf.format(l.count)}</td><td>${nf.format(l.amount)}</td></tr>`).join('')}</tbody></table></div>` : ''}
+    <table><thead><tr><th>Label</th><th>Lines</th><th>Money moved (SAR)</th></tr></thead><tbody>${labels.map((l) => `<tr><td>${esc(l.label)}</td><td>${nf.format(l.count)}</td><td>${nf.format(l.amount)}</td></tr>`).join('')}</tbody></table></div>`, profile.country) : ''}
   <div class="card" style="margin-top:16px"><h3>Delete this business</h3><p class="small" style="margin-top:0">Removes the business and everything uploaded for it from this browser.</p><button class="btn danger" data-act="delbiz">Delete ${esc(rec.profile.name)}</button></div>`;
 }
 
@@ -209,8 +234,8 @@ function mappingHtml(p: Pending): string {
   const opt = (sel: number | undefined) => `<option value="">— none —</option>${p.table.headers.map((h, i) => `<option value="${i}"${sel === i ? ' selected' : ''}>${esc(h || `Column ${i + 1}`)}</option>`).join('')}`;
   const pv = p.table.rows.slice(0, 5);
   const col = (r: string[], f: Field) => (p.map[f] === undefined ? '' : r[p.map[f]!] ?? '');
-  return `<div class="adddoc"><h3 style="margin-top:18px">Check the columns in ${esc(p.fileName)}</h3>
-    <p class="small" style="margin-top:0">${nf.format(p.table.rows.length)} rows found. We guessed which column is which from the headings; correct any that are wrong.${p.country === 'GB' ? ' It reads as a UK statement, so a new business is set up with pounds, UK VAT and bank holidays.' : ''}</p>
+  return `<div class="adddoc">${p.askCountry ? countryHtml(p) : ''}<h3 style="margin-top:18px">Check the columns in ${esc(p.fileName)}</h3>
+    <p class="small" style="margin-top:0">${nf.format(p.table.rows.length)} rows found. We guessed which column is which from the headings; correct any that are wrong.</p>
     ${p.map.date === undefined || (p.map.amount === undefined && p.map.moneyIn === undefined && p.map.moneyOut === undefined) ? '<p class="small concern" style="margin:0 0 10px">We could not find the date or amount columns by their headings. Choose them below, or check this is a bank statement.</p>' : ''}
     <div class="form">${FIELD_NAMES.map(([f, name, hint]) => `<label>${name}${hint ? ` <span class="faint">(${hint})</span>` : ''}<select data-map="${f}">${opt(p.map[f])}</select></label>`).join('')}</div>
     <div class="form" style="margin-top:12px">
@@ -224,7 +249,7 @@ function mappingHtml(p: Pending): string {
     <p class="small">Leave the dates empty unless the statement was exported for a wider range than its first and last transaction (for example 1 Jan to 31 Dec with the first entry on 3 Jan). They decide which months count as fully held.</p>
     <div class="scroll"><table><thead><tr><th>Date read as</th><th>Description</th><th>In</th><th>Out</th><th>Amount</th><th>Balance</th></tr></thead><tbody>
     ${pv.map((r) => `<tr><td>${esc(parseDate(col(r, 'date'), p.order) ?? '⚠ not a date')}</td><td>${esc(col(r, 'description'))}</td><td>${esc(col(r, 'moneyIn'))}</td><td>${esc(col(r, 'moneyOut'))}</td><td>${esc(col(r, 'amount'))}</td><td>${esc(col(r, 'balance'))}</td></tr>`).join('')}</tbody></table></div>
-    <p style="margin:14px 0 0"><button class="btn" data-act="import">Import statement</button> <button class="btn ghost" data-act="cancelimport">Cancel</button></p></div>`;
+    <p style="margin:14px 0 0"><button class="btn" data-act="import"${p.askCountry && !p.country ? ' disabled aria-describedby="country-why"' : ''}>Import statement</button> <button class="btn ghost" data-act="cancelimport">Cancel</button></p></div>`;
 }
 
 // ---------------------------------------------------------------- behaviour
@@ -250,9 +275,13 @@ function wire(el: HTMLElement, hooks: Hooks): void {
         await hooks.refresh(); await rerender();
       } else if (act === 'saveprofile' && view.v === 'detail') {
         const rec = (await getBusiness(view.id))!;
-        rec.profile = { ...readProfile('p-', el), country: rec.profile.country };
+        const from = rec.profile.country ?? 'SA', had = settled(rec);
+        rec.profile = readProfile('p-', el);
+        const to = rec.profile.country ?? 'SA', moved = had && from !== to;
+        if (moved) for (const d of rec.documents) if (d.auto && d.lines) d.lines = relabel(d.lines, from, to);
         await saveBusiness(rec);
-        flash = { tone: 'good', text: 'Profile saved.' };
+        if (pending?.askCountry && rec.profile.country && rec.profile.country !== pending.country) { pending.country = rec.profile.country; pending.why = 'You chose this in the profile.'; }
+        flash = { tone: 'good', text: moved ? `Profile saved. ${COUNTRY_USES[to]}` : 'Profile saved.' };
         await hooks.refresh(hooks.current() === rec.id ? rec.id : undefined); await rerender();
       } else if (act === 'deldoc' && view.v === 'detail') {
         const rec = (await getBusiness(view.id))!;
@@ -272,6 +301,12 @@ function wire(el: HTMLElement, hooks: Hooks): void {
       } else if (act === 'export' && view.v === 'detail') {
         const rec = (await getBusiness(view.id))!;
         download(`${rec.profile.name.replace(/[^\w]+/g, '-').toLowerCase() || 'business'}.json`, JSON.stringify(dataOf(rec).data));
+      } else if (act === 'country' && pending) {
+        syncPending(el);
+        pending.country = id as CountryId;
+        pending.why = `You chose ${id === 'GB' ? 'the UK' : 'Saudi Arabia'}.`;
+        await rerender();
+        el.querySelector<HTMLElement>('.country [aria-pressed=true]')?.focus({ preventScroll: true });
       } else if (act === 'cancelimport') {
         pending = null;
         if (quickId && view.v === 'detail' && view.id === quickId) { await removeBusiness(quickId); quickId = null; view = { v: 'list' }; }
@@ -316,18 +351,23 @@ const download = (name: string, text: string) => {
 const MAX_BYTES = 60 * 1024 * 1024;
 
 /** A statement file with its columns guessed, ready for the person to check. */
-function readyToImport(businessId: string, file: File, text: string): Pending {
+function readyToImport(rec: BusinessRecord, file: File, text: string): Pending {
   const table = parseCsv(text);
   if (!table.rows.length) throw new Error('No rows were found in this file.');
   const map = detectColumns(table.headers);
+  const askCountry = !rec.documents.some((d) => d.lines?.length), given = rec.profile.country, guess = countryOfStatement(text);
+  const country = askCountry ? given ?? guess : null;
+  const signs = country ? signsOf(text, country).join(' and ') : '';
+  const why = given ? 'You chose this in the profile.' : country ? `We think it’s in ${country === 'GB' ? 'the UK' : 'Saudi Arabia'}: your statement mentions ${signs}.` : 'We couldn’t tell from your statement. Pick one to carry on.';
   return {
-    businessId, country: countryOfStatement(text), fileName: file.name, size: file.size, table, map, account: file.name.replace(/\.[^.]+$/, '') || 'Main account',
+    businessId: rec.id, country, askCountry, why, fileName: file.name, size: file.size, table, map, account: file.name.replace(/\.[^.]+$/, '') || 'Main account',
     order: detectDateOrder(table.rows.slice(0, 300).map((r) => (map.date === undefined ? '' : r[map.date] ?? ''))), opening: '', positiveIsOut: false, from: '', to: '',
   };
 }
 
 /** The business made by startFromStatement: opened as soon as its first statement is in, removed if that is cancelled. */
 let quickId: string | null = null;
+let reveal = false;
 /** The futures are drawn from the business's id, so the same file must give the same id to give the same answer. */
 const textHash = (t: string) => { let h = 0x811c9dc5; for (let i = 0; i < t.length; i++) h = Math.imul(h ^ t.charCodeAt(i), 0x01000193); return (h >>> 0).toString(36); };
 /** Straight from a dropped statement to the column check: the business is made here and can be named later. */
@@ -338,11 +378,12 @@ export async function startFromStatement(file: File): Promise<void> {
     id: (await getBusiness(same)) ? newId('u') : same, createdAt: new Date().toISOString(), updatedAt: '', documents: [],
     profile: { name: 'My business', crNumber: '', industryLine: 'Other', city: '', establishmentDate: '', overdraftLimit: 0, owners: [], relatedParties: [], vatFiling: 'quarterly' },
   };
-  const next = readyToImport(rec.id, file, text);
+  const next = readyToImport(rec, file, text);
   await saveBusiness(rec); void keepStorage();
   view = { v: 'detail', id: rec.id };
   pending = next;
   quickId = rec.id;
+  reveal = true;
 }
 
 function checkReadable(file: File): void {
@@ -363,6 +404,7 @@ async function chooseFile(el: HTMLElement, hooks: Hooks, file: File): Promise<vo
     const lines = j.lines;
     const doc: DocRecord = { ...base, kind: 'full', lines, periods: j.periods ?? derivePeriods(lines), vat: j.vatReturns ?? [], bureau: j.bureau ?? [] };
     doc.notes.push(`${lines.length} lines, ${(j.vatReturns ?? []).length} VAT returns and ${(j.bureau ?? []).length} credit-report facilities read as labelled in the file.`);
+    if (!settled(rec) && j.country) rec.profile.country = j.country;
     rec.documents.push(doc);
     if (j.customer && rec.profile.name === 'Untitled business') rec.profile = { ...rec.profile, name: j.customer.name };
   } else if (kind === 'vat') {
@@ -374,7 +416,7 @@ async function chooseFile(el: HTMLElement, hooks: Hooks, file: File): Promise<vo
     if (!r.facilities.length) throw new Error('No credit-report facilities could be read from this file.');
     rec.documents.push({ ...base, kind, bureau: r.facilities, notes: [`${r.facilities.length} facilities read (${r.facilities.filter((f) => f.status === 'Active').length} active).`, ...r.notes] });
   } else {
-    pending = readyToImport(rec.id, file, text);
+    pending = readyToImport(rec, file, text);
     flash = null;
     await renderManage(el, hooks);
     return;
@@ -390,8 +432,11 @@ async function importStatement(el: HTMLElement, hooks: Hooks): Promise<void> {
   const p = pending!;
   const rec = (await getBusiness(p.businessId))!;
   const opening = p.opening.trim() === '' ? undefined : Number(p.opening);
-  // the first statement settles the country; later ones never change it
-  if (!rec.profile.country && !rec.documents.length && p.country) rec.profile.country = p.country;
+  // the first statement settles the country; after that only the profile changes it
+  if (p.askCountry) {
+    if (!p.country) throw new Error('Choose where the business is, then import the statement.');
+    rec.profile.country = p.country;
+  }
   const r = readStatement(p.table, { country: rec.profile.country, map: p.map, account: p.account, openingBalance: Number.isFinite(opening) ? opening : undefined, order: p.order, positiveIsOut: p.positiveIsOut });
   if (!r.lines.length) throw new Error(`No statement lines could be read. ${r.notes.join(' ')}`);
   const stated = { ...(p.from ? { from: p.from } : {}), ...(p.to ? { to: p.to } : {}) };

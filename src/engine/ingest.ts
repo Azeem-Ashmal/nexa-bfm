@@ -275,6 +275,19 @@ export function autoLabel(description: string, counterparty: string, moneyIn: nu
   return { label: 'Supplier payment', marks }; // an outgoing transfer to a named party: the common case
 }
 
+/**
+ * The same lines labelled by the rules of another country. Only labels the old country's rules gave are
+ * worked out again: one that came with the file, or was corrected, stays.
+ */
+export function relabel(lines: StatementLine[], from: CountryId, to: CountryId): StatementLine[] {
+  if (from === to) return lines;
+  return lines.map((l) => {
+    const was = autoLabel(l.description, l.counterparty, l.moneyIn, l.moneyOut, from);
+    if (was.label !== l.label || was.marks.join() !== l.marks.join()) return l;
+    return { ...l, ...autoLabel(l.description, l.counterparty, l.moneyIn, l.moneyOut, to) };
+  });
+}
+
 const ALL_LABELS: Label[] = ['Card settlement', 'Transfer in', 'SADAD collection', 'Cheque deposit', 'Cash deposit', 'Own-account transfer', 'Owner injection', 'Loan disbursement', 'Returned cheque', 'Supplier payment', 'Payroll', 'Bill payment', 'Bank charges', 'GOSI', 'VAT payment', 'Rent', 'Government fees', 'Income tax and zakat', 'Card spend', 'Cash withdrawal', 'Refund received', 'Refund paid', 'Own payment returned', 'Returned item fee', 'E-commerce settlement', 'BNPL settlement', 'Government receipt', 'Unclassified'];
 const ALL_MARKS: Mark[] = ['Transfer between own accounts', 'Money from or to the owners', 'Reversed', 'Money that came straight back', 'Own transfer, both sides held', 'Re-presented', 'Round trip through linked parties', 'Pays in and is paid', 'Related party on both sides', 'In and out deposit', 'Passed through', 'Loan money received', 'Loan instalment', 'Regular payment to the same party', 'Buy-now-pay-later instalment', 'Instalment off its pattern', 'Lender on the bureau report', 'Paid twice', 'Possible duplicate', 'Large credit'];
 export const LABELS: readonly Label[] = ALL_LABELS;

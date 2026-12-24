@@ -124,3 +124,11 @@ export function countryOfStatement(text: string): CountryId | null {
   const uk = (text.match(UK_SIGNS) ?? []).length >= 2, sa = SAUDI_SIGNS.test(text);
   return uk === sa ? null : uk ? 'GB' : 'SA';
 }
+
+/** The names a person would know the signs by, the most telling first. */
+const SIGN_NAMES: Record<CountryId, [RegExp, string][]> = {
+  GB: [[/\bhmrc\b/i, 'HMRC'], [/\b(faster payments?|fpi|fpo)\b/i, 'Faster Payments'], [/\bbacs\b/i, 'BACS'], [/\bpaye\b/i, 'PAYE'], [/\bnational insurance\b/i, 'National Insurance'], [/\bsort code\b/i, 'a sort code'], [/£|\bgbp\b/i, 'pounds']],
+  SA: [[/\bsadad\b/i, 'SADAD'], [/\bmada\b/i, 'mada'], [/\bzatca\b/i, 'ZATCA'], [/\bgosi\b/i, 'GOSI'], [/\bzakat\b/i, 'zakat'], [/\bejar\b/i, 'Ejar'], [/\bwps\b/i, 'WPS'], [/\b(sar|riyals?)\b/i, 'riyals'], [/[\u0600-\u06FF]/, 'Arabic text']],
+};
+/** Up to two signs found in the statement, to say why it was read as this country's. */
+export const signsOf = (text: string, country: CountryId): string[] => SIGN_NAMES[country].filter(([re]) => re.test(text)).slice(0, 2).map(([, name]) => name);

@@ -164,6 +164,15 @@ td.acts { white-space: nowrap; } td.acts .btn { margin-left: 6px; }
 .btn.danger { background: #fff; color: var(--concern); border-color: #e5b9b5; }
 .btn.danger:hover { background: #fbe4e2; box-shadow: none; }
 .adddoc { border-top: 1px solid var(--line2); margin-top: 16px; }
+.country { border: 0; margin: 18px 0 4px; padding: 16px 18px; border-radius: 14px; background: color-mix(in srgb, var(--accent) 7%, transparent); min-width: 0; scroll-margin-top: 140px; }
+.country legend { float: left; width: 100%; padding: 0; margin-bottom: 10px; font-size: 16px; font-weight: 650; }
+.country div { clear: both; display: flex; gap: 3px; width: fit-content; max-width: 100%; padding: 3px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+.country button { font: inherit; font-size: 14.5px; font-weight: 600; min-height: 44px; padding: 0 18px; border: 0; border-radius: 9px; background: none; color: var(--ink); cursor: pointer; }
+.country button:hover { background: var(--accent-soft); }
+.country button[aria-pressed=true] { background: var(--accent-2); color: #fff; }
+.country button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.country p { margin: 10px 0 0; font-size: 14px; color: var(--muted); max-width: 76ch; }
+@media (max-width: 500px) { .country div { width: 100%; } .country button { flex: 1; padding: 0 6px; } }
 .docnotes { margin: 4px 0 0; padding-left: 16px; font-weight: 400; }
 .faint { color: var(--faint); font-weight: 400; }
 textarea { font: inherit; font-size: 13.5px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--ink); resize: vertical; min-width: 0; }
