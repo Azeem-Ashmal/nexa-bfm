@@ -14,7 +14,6 @@ await mkdir(join(site, 'web'), { recursive: true });
 await cp(join(root, 'web', 'index.html'), join(site, 'index.html'));
 await cp(join(root, 'web', 'app.css'), join(site, 'web', 'app.css'));
 await cp(join(root, 'web', 'polish.css'), join(site, 'web', 'polish.css'));
-await cp(join(root, 'web', 'next-ui.css'), join(site, 'web', 'next-ui.css')); // the draft design's styles, requested only with ?ui=new
 await cp(join(root, 'web', 'looks.css'), join(site, 'web', 'looks.css')); // the Bright and Glass looks, requested only once one is shown
 await cp(join(root, 'web', 'ask.css'), join(site, 'web', 'ask.css')); // the New design, requested only once it is shown
 await cp(join(root, 'web', 'fonts'), join(site, 'web', 'fonts'), { recursive: true }); // their font and its licence
