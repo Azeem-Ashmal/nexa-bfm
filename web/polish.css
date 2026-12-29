@@ -75,3 +75,8 @@ main { min-height: 70vh; }
 .look-switch .ls-sound[aria-pressed=true] { color: var(--good); } .look-switch .ls-sound[aria-pressed=true] .x, .look-switch .ls-sound[aria-pressed=false] .w { display: none; }
 /* on wide screens the "figures to …" line gives way to the switch so the header stays on one line; narrower, the switch wraps to a line of its own */
 @media (min-width: 1140px) { .top:has(.look-switch) { flex-wrap: nowrap; column-gap: 16px; } .top:has(.look-switch) > .brand, .top:has(.look-switch) > .picker { flex: none; white-space: nowrap; } .top:has(.look-switch) .asof { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .top .look-switch { flex: none; } }
+
+/* ---------- the loan form's "Rate type" shows its whole name (it read "Flat (on the full am"), and on a phone the New look keeps the business name readable */
+.form { grid-template-columns: repeat(auto-fit, minmax(196px, 1fr)); }
+[data-design=new] .picker { flex: 1 1 230px; }
+[data-design=new] #business { min-width: 8em; }
