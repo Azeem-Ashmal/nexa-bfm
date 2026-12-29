@@ -12,8 +12,6 @@ import { country, loc, setCountry } from './local.js';
 import { toDay, formatMonth } from '../engine/dates.js';
 import { dataOf, getBusiness, listBusinesses } from './store.js';
 import { renderManage, showManage, startFromStatement, type Hooks, type MockEntry } from './manage.js';
-import { stage, drawIn } from './motion.js';
-import { NEW_UI, styleReady, tidy, watchLayout, infoDot, glanceTop, sureNew, signalsNew, cushionMeter, coverMeter, shortenLeads, tipSplit, spark, calm, deltas } from './next-ui.js';
 import { askOn, lookReady, lookParam, onDesignChange, startLook } from './look.js';
 import { renderAsk, wireAsk } from './ask-ui.js';
 import { affordCard, affordResult, billsCard, borrowCard, fold, helpCard, noteCard, payersCard, planIsEmpty, readAfford, thisWeekCard, todayHero, wireBills, wireNote } from './owner-ui.js';
@@ -52,7 +50,7 @@ const TAB_NAMES: Record<string, string> = {
 };
 const rowsHtml = (rows: [string, string][]) =>
   rows.length ? `<table class="tip-in">${rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join('')}</table>` : '';
-const tipHtml = (s: Src) => `<div class="tip-h">How it is worked out</div><div class="tip-how">${NEW_UI ? tipSplit(s.how) : esc(s.how)}</div>${rowsHtml(s.inputs ?? [])}`
+const tipHtml = (s: Src) => `<div class="tip-h">How it is worked out</div><div class="tip-how">${esc(s.how)}</div>${rowsHtml(s.inputs ?? [])}`
   + `<div class="tip-from"><span>Source</span>${esc(s.from)}</div>`
   + (s.go ? `<button class="tip-go" data-go="${s.go}">Open ${esc(TAB_NAMES[s.go] ?? s.go)} &rarr;</button>` : '');
 /** Attributes that make an element explain itself on hover, focus or tap. */
@@ -194,11 +192,8 @@ function drawBars(W: number, labels: string[], series: { values: number[]; color
 
 const legend = (items: [string, string][]) =>
   `<div class="legend">${items.map(([c, t]) => `<span><i style="background:${c}"></i>${esc(t)}</span>`).join('')}</div>`;
-const kpi = (label: string, value: string, note = '', tone = '', src?: Src, meter = '') => {
-  const longNote = NEW_UI && src && note.replace(/<[^>]*>/g, '').length > 56;
-  const s = longNote ? { ...src, inputs: [...(src.inputs ?? []), ['In full', note.replace(/<[^>]*>/g, '')] as [string, string]] } : src;
-  return `<div class="card kpi${src ? ' explained' : ''}"${s ? explain(s) : ''}><div class="label">${esc(label)}</div><div class="value ${tone}">${value.replace(/^SAR /, '<span class="cur">SAR</span>')}</div>${note ? `<div class="note">${note}</div>` : ''}${NEW_UI ? meter : ''}</div>`;
-};
+const kpi = (label: string, value: string, note = '', tone = '', src?: Src) =>
+  `<div class="card kpi${src ? ' explained' : ''}"${src ? explain(src) : ''}><div class="label">${esc(label)}</div><div class="value ${tone}">${value.replace(/^SAR /, '<span class="cur">SAR</span>')}</div>${note ? `<div class="note">${note}</div>` : ''}</div>`;
 
 // ---------- heavy work happens off the page
 /** The numbers are worked out in a background worker so the page never freezes. If workers are unavailable the same code runs on the page. */
@@ -398,14 +393,13 @@ function fill(el: HTMLElement, html: string): void {
   hideTip();
   el.innerHTML = loc(html);
   wrapTables(el);
-  if (NEW_UI) { shortenLeads(el); tidy(el); stage(el); }
   enter(el);
 }
 
 /** Let the headline figures settle into place: each number counts up from just below its value. Text is rebuilt with the same format, then restored exactly. */
 function settleNumbers(el: HTMLElement): void {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  el.querySelectorAll<HTMLElement>(NEW_UI ? '.kpi .value, .g-borrow .big, .gs .fig, .g-help .v, .dl b, .odds b' : '.kpi .value').forEach((v) => {
+  el.querySelectorAll<HTMLElement>('.kpi .value').forEach((v) => {
     const walker = document.createTreeWalker(v, NodeFilter.SHOW_TEXT);
     let node: Text | null = null;
     for (let n = walker.nextNode(); n; n = walker.nextNode()) if (/\d/.test(n.nodeValue ?? '') && !/^\s*SAR\s*$/.test(n.nodeValue ?? '')) { node = n as Text; break; }
@@ -430,8 +424,7 @@ function settleNumbers(el: HTMLElement): void {
 function paintChart(el: HTMLElement, width: number): void {
   const w = Math.round(width);
   const base = Number(el.dataset.h) || 0;
-  // a chart in a card that has room to grow is drawn to the room it has (draft design only)
-  const h = el.classList.contains('fill') ? Math.max(base, Math.round(el.clientHeight)) : base;
+  const h = base;
   const key = `${w}x${h}`;
   if (w < 120 || el.dataset.w === key) return;
   const draw = chartFns.get(Number(el.dataset.cid));
@@ -440,7 +433,6 @@ function paintChart(el: HTMLElement, width: number): void {
   el.dataset.w = key;
   el.innerHTML = loc(draw(w, h));
   el.firstElementChild?.setAttribute('aria-label', el.closest('.card')?.querySelector('h3')?.textContent?.trim() || 'Chart');
-  if (NEW_UI) drawIn(el);
   if (again) (el.firstElementChild as SVGElement | null)?.style.setProperty('animation', 'none');
 }
 function watchCharts(): void {
@@ -600,14 +592,14 @@ function viewStand(): string {
       inputs: [['Cash from trading', sar(av.surplusBeforeDebt)], ['Seen on statements', sar(p.debt.seenMonthly)], ...p.debt.unseen.map((u) => [`+ ${u.lender} (credit report only)`, sar(u.instalment)] as [string, string]), ['= To lenders a month', sar(p.debt.serviceMonthly)], ['Cover', times(p.debt.cover)]], from: SRC.bureau, go: 'lender' },
   } satisfies Record<string, Src>;
   const kpis = `<div class="grid kpis">
-    ${kpi('Cash in the bank now', sar(p.cash), p.overdraftLimit ? `overdraft limit ${sar(p.overdraftLimit)}` : 'no overdraft', p.cash < 0 ? 'concern' : '', src.cash, spark((a.forecast?.history ?? []).slice(-12).map((h) => h.balance), p.cash < 0 ? 'concern' : 'good'))}
-    ${kpi('Money in a month', sar(p.average.moneyIn), `trend ${pct(p.trend.change)} · ${esc(p.trend.basis)}`, sig('trend'), src.moneyIn, spark(held.map((r) => r.inflow), (sig('trend') || 'good') as 'good'))}
-    ${kpi('Cash margin from trading', pct(p.margins.operating), `after suppliers and running costs`, sig('margin'), src.margin, spark(held.map((r) => (r.inflow ? r.surplusBeforeDebt / r.inflow : 0)), (sig('margin') || 'good') as 'good'))}
-    ${kpi('Left after debt and drawings', sar(p.average.freeCash), `a month · ${pct(p.margins.afterDrawings)} of money in`, p.average.freeCash < 0 ? 'concern' : '', src.free, spark(held.map((r) => r.freeCash), p.average.freeCash < 0 ? 'concern' : 'good'))}
-    ${kpi('Cash cushion', p.bufferWeeks === null ? '–' : `${p.bufferWeeks.toFixed(1)} weeks`, `of normal outgoings (${sar(p.weeklyOutgoings)} a week)`, sig('buffer'), src.cushion, cushionMeter(p.bufferWeeks, sig('buffer') as 'good' | 'watch' | 'concern'))}
-    ${kpi('Debt cover', times(p.debt.cover), p.debt.serviceMonthly ? `${sar(p.debt.serviceMonthly)} a month to lenders` : 'no loan payments', sig('cover'), src.cover, coverMeter(p.debt.cover, coverFloor(), sig('cover') as 'good' | 'watch' | 'concern'))}
+    ${kpi('Cash in the bank now', sar(p.cash), p.overdraftLimit ? `overdraft limit ${sar(p.overdraftLimit)}` : 'no overdraft', p.cash < 0 ? 'concern' : '', src.cash)}
+    ${kpi('Money in a month', sar(p.average.moneyIn), `trend ${pct(p.trend.change)} · ${esc(p.trend.basis)}`, sig('trend'), src.moneyIn)}
+    ${kpi('Cash margin from trading', pct(p.margins.operating), `after suppliers and running costs`, sig('margin'), src.margin)}
+    ${kpi('Left after debt and drawings', sar(p.average.freeCash), `a month · ${pct(p.margins.afterDrawings)} of money in`, p.average.freeCash < 0 ? 'concern' : '', src.free)}
+    ${kpi('Cash cushion', p.bufferWeeks === null ? '–' : `${p.bufferWeeks.toFixed(1)} weeks`, `of normal outgoings (${sar(p.weeklyOutgoings)} a week)`, sig('buffer'), src.cushion)}
+    ${kpi('Debt cover', times(p.debt.cover), p.debt.serviceMonthly ? `${sar(p.debt.serviceMonthly)} a month to lenders` : 'no loan payments', sig('cover'), src.cover)}
   </div>`;
-  if (!NEW_UI && a.forecast) {
+  if (a.forecast) {
     // Today, owner first: the answer, this week, what helps and room to borrow; the detail and the checks folded away
     const e = a.expectedVsActual;
     const held12 = p.months.slice(-12).filter((r) => r.held).length;
@@ -624,13 +616,13 @@ function viewStand(): string {
   }
   return `
   <h2>Where ${esc(a.name)} stands today</h2>
-  ${NEW_UI ? (glanceTop(a, briefHtml(a), sureNew(a, (pl) => a.brief.points.filter((x) => x.place === pl))) ?? briefHtml(a)) : briefHtml(a)}
+  ${briefHtml(a)}
   ${noteCard(a)}
   <p class="lead">The detail behind it, read from the bank statements, VAT returns and credit report held in Nexa. Averages are over the last full months held; a month with no statement is left out, never counted as zero.</p>
   ${kpis}
   ${nowAndExpected(a)}
   ${payersCard(a)}
-  ${NEW_UI ? standRows(a, held) : standRowsClassic(a, held)}`;
+  ${standRows(a, held)}`;
 }
 
 /** The lower half of "Where you stand", as the classic design draws it. */
@@ -687,54 +679,14 @@ function heroChart(a: Analysis): string {
     <div class="o-legend">${legend([['var(--ink)', 'Last 4 weeks'], ['var(--accent)', 'Most likely'], ['var(--band)', '8 in 10 futures']])}<button type="button" class="link" data-go="weeks">Week by week →</button></div>`;
 }
 
-/** The lower half of the old "Where you stand", kept for a business with no forecast. */
-function standRowsClassic(a: Analysis, held: Analysis['position']['months']): string {
+/** The lower half of "Where you stand": the months, what the statements say, how sure the figures are, and the seasons. */
+function standRows(a: Analysis, held: Analysis['position']['months']): string {
   return `${monthsAndSignals(a, held)}
   <div class="grid half" style="margin-top:14px">${gradeCard(a)}${seasonsCard(a)}</div>`;
 }
 
-/** The same content for the new design: rows that line up, the split of each SAR 100 beside the seasons, and the data checks as one wide card. */
-function standRows(a: Analysis, held: Analysis['position']['months']): string {
-  const p = a.position, dq = p.dataQuality, ic = a.audit.inputCheck;
-  const problems = ic.problems.map((x) => `<li>${esc(x.message)} (${num(x.count)}${x.amount ? `, SAR ${num(x.amount)}` : ''})</li>`).join('');
-  return `<div class="grid two">
-    <div class="card">
-      <h3>The last 12 months</h3>
-      ${barChart(held.map((r) => formatMonth(r.month)), [
-        { values: held.map((r) => r.inflow), color: '#b9c9ef', name: 'Money in' },
-        { values: held.map((r) => r.surplusBeforeDebt), color: 'var(--accent)', name: 'Cash from trading' },
-        { values: held.map((r) => r.freeCash), color: 'var(--good)', name: 'Left after debt and drawings' },
-      ], 260)}
-      ${legend([['#b9c9ef', 'Money in'], ['var(--accent)', 'Cash from trading'], ['var(--good)', 'Left after debt and drawings']])}
-    </div>
-    <div class="card">${signalsNew(p.signals)}</div>
-  </div>
-  <div class="grid half">
-    <div class="card">
-      <h3>Seasons the business feels</h3>
-      <table><tr><th>Period</th><th>Sales vs normal</th><th>From own history</th></tr>
-      ${p.seasonality.map((s) => `<tr><td>${esc(s.event.replace(/-/g, ' '))}</td><td>${pct(s.factor - 1, 0)}</td><td>${s.own === null ? 'industry pattern' : `${pct(s.own - 1, 0)} over ${s.daysSeen} days`}</td></tr>`).join('')}</table>
-    </div>
-    <div class="card"><h3>Where each SAR 100 that comes in goes</h3>${split(p, true)}</div>
-  </div>
-  <div class="grid one"><div class="card">
-    <h3>How sure the figures are — grade ${dq.grade}</h3>
-    <div class="duo">
-      <div>
-        <ul class="small">${dq.reasons.map((r) => `<li>${esc(r)}</li>`).join('') || '<li>Every month held in full, on the account the business trades through.</li>'}</ul>
-        ${dq.bandWidening > 1 ? `<p class="small">Forecast ranges are drawn ${Math.round((dq.bandWidening - 1) * 100)}% wider because of this.</p>` : ''}
-      </div>
-      <div>
-        <div class="checks"><span>Input checks</span><b>${num(ic.linesUsed)} of ${num(ic.linesIn)} lines used</b></div>
-        <div class="usedbar"><span style="width:${Math.min(100, (ic.linesUsed / Math.max(1, ic.linesIn)) * 100).toFixed(1)}%"></span></div>
-        <ul class="small">${problems || '<li>No problems found.</li>'}</ul>
-      </div>
-    </div>
-  </div></div>`;
-}
-
 /** Where each SAR 100 that comes in goes: one bar split by use, each part explaining itself. */
-function split(p: Analysis['position'], bare = false): string {
+function split(p: Analysis['position']): string {
   const av = p.average;
   if (!(av.moneyIn > 0)) return '';
   const parts = [
@@ -745,8 +697,8 @@ function split(p: Analysis['position'], bare = false): string {
   const tipOf = (name: string, v: number) => pointTip(name, [['A month on average', sar(v)], ['Out of every SAR 100 in', `SAR ${per100(v).toFixed(1)}`], ['Months averaged', String(p.months.filter((r) => r.held).slice(-12).length)]]);
   const shown = parts.filter(([, v]) => v > 0);
   const total = shown.reduce((t, [, v]) => t + v, 0);
-  return `<div class="split${bare ? ' bare' : ''}">
-    ${bare ? '' : '<div class="split-h">Where each SAR 100 that comes in goes</div>'}
+  return `<div class="split">
+    <div class="split-h">Where each SAR 100 that comes in goes</div>
     <div class="split-bar">${shown.map(([n, v, c]) => `<span${tipOf(n, v)} tabindex="0" style="width:${(100 * v / total).toFixed(2)}%;background:${c}"></span>`).join('')}</div>
     <div class="split-keys">${parts.map(([n, v, c]) => `<span class="key"${tipOf(n, v)} tabindex="0"><i style="background:${v < 0 ? 'var(--concern)' : c}"></i>${esc(n)}<b class="${v < 0 ? 'concern' : ''}">${per100(v).toFixed(1)}</b></span>`).join('')}</div>
   </div>`;
@@ -773,12 +725,10 @@ function nowAndExpected(a: Analysis): string {
       <tr><td>Cash at the end</td><td>${num(e.balance.actual)}</td><td>${num(e.balance.p50)}</td><td class="rng">${num(e.balance.p10)} – ${num(e.balance.p90)}</td><td>${ordinal(Math.round(e.balance.percentile * 100))} pct</td></tr></table>
     <p class="small">Tested: when sales fell 25% for good, this check noticed in about a week; the usual month-end checks took 4 to 7 weeks.</p>`
     : '<h3>Last two weeks against forecast</h3><p class="small">Not enough history before two weeks ago to check.</p>';
-  if (NEW_UI && !n) return `<div class="grid half"><div class="card">${ae}</div></div>`;
   return `<div class="grid half" style="margin-bottom:14px"><div class="card">${nc}</div><div class="card">${ae}</div></div>`;
 }
 
 function survivalChart(labels: string[], survival: number[]): string {
-  if (NEW_UI && Math.min(...survival) >= 0.995) return calm('Clear of trouble in every month', survival.map((s, i) => ({ label: labels[i]!, tip: chance(s), tone: 'good' as const })));
   const pctv = survival.map((s) => s * 100);
   const floor = Math.max(0, Math.floor((Math.min(...pctv, 90) - 8) / 5) * 5);
   return bandChart({ labels, p10: pctv, p50: pctv, p90: pctv }, { height: 170, domain: [floor, 100], ticks: Math.min(5, (100 - floor) / 5), unit: '%', rules: [{ value: 90, label: '90% safe', tone: 'safety' }],
@@ -815,7 +765,7 @@ function viewStress(): string {
       'when cash from trading no longer pays the lenders', b.salesFallToCoverOne !== null && b.salesFallToCoverOne < 0.15 ? 'concern' : 'good', src.cover)}
   </div>
   <div class="card scroll cmp">
-    ${NEW_UI ? '<h3>What each bad thing does</h3>' : ''}<table>
+    <table>
       <tr><th>What happens</th><th>Chance of trouble, 13 weeks</th><th>Lowest cash, 13 weeks (cautious)</th><th>Chance of trouble, 12 months</th><th>Cash in 12 months (likely)</th><th>Weakest debt cover</th></tr>
       ${s.scenarios.map((x) => `<tr><td style="white-space:normal">${esc(x.name)}</td>
         ${cell(x.probTrouble13, base.probTrouble13, 'low', chance)}${cell(x.lowestCash13P10, base.lowestCash13P10, 'high', num)}
@@ -1000,7 +950,7 @@ function lenderResult(c: CreditView, ms: MatchedSchedule | null): string {
   <div class="grid two">
     <div class="card">
       <h3>Chance of having defaulted by each month (%)</h3>
-      ${NEW_UI && Math.max(...cum) < 0.5 ? calm('Under 1% in every month', c.pdTerm.map((x) => ({ label: `Month ${x.month}`, tip: chance(x.cumulative), tone: 'good' as const }))) : bandChart({ labels: c.pdTerm.map((x) => `Month ${x.month}`), p10: cum, p50: cum, p90: cum }, { height: 220, domain: [0, pdTop], ticks: pdTop === 1 ? 2 : Math.min(pdTop, 5), unit: '%', tip: (i) => [['Defaulted by this month', chance(c.pdTerm[i]!.cumulative)]] })}
+      ${bandChart({ labels: c.pdTerm.map((x) => `Month ${x.month}`), p10: cum, p50: cum, p90: cum }, { height: 220, domain: [0, pdTop], ticks: pdTop === 1 ? 2 : Math.min(pdTop, 5), unit: '%', tip: (i) => [['Defaulted by this month', chance(c.pdTerm[i]!.cumulative)]] })}
       <p class="small">${esc(c.stageReason)}</p>
     </div>
     <div class="card">
@@ -1159,8 +1109,8 @@ function viewLoan(): string {
       <label>Months to reach that<input id="l-ramp" type="number" step="1" min="0" value="${loan.rampMonths}"></label>
       <label>Extra running costs a month<input id="l-costs" type="number" step="1000" min="0" value="${loan.extraMonthlyCosts}"></label>
     </div>
-    ${NEW_UI ? safeLoanNote(a) : `<p class="small formnote">Largest loan that still leaves room: <b>${sar(a.safeLoan?.amount)}</b>${a.safeLoan && a.safeLoan.amount > 0 ? ` at ${sar(a.safeLoan.instalment)} a month (held back by ${esc(a.safeLoan.limitedBy)})` : a.safeLoan ? ` — held back by ${esc(a.safeLoan.limitedBy)}` : ''}. Never more than ${sar(a.safeLoan?.turnoverCap)} (the bank's turnover cap: ${pct(Number(a.audit.assumptions.turnoverCapShare), 0)} of a year's money in${a.settingsSource.find((x) => x.setting.startsWith('Turnover cap'))?.from === 'Nexa' ? ', from Nexa' : ', a stand-in until set in Nexa'}).${a.nexaSizingCheck ? ` ${esc(a.nexaSizingCheck.note)}` : ''}
-    </p>`}
+    <p class="small formnote">Largest loan that still leaves room: <b>${sar(a.safeLoan?.amount)}</b>${a.safeLoan && a.safeLoan.amount > 0 ? ` at ${sar(a.safeLoan.instalment)} a month (held back by ${esc(a.safeLoan.limitedBy)})` : a.safeLoan ? ` — held back by ${esc(a.safeLoan.limitedBy)}` : ''}. Never more than ${sar(a.safeLoan?.turnoverCap)} (the bank's turnover cap: ${pct(Number(a.audit.assumptions.turnoverCapShare), 0)} of a year's money in${a.settingsSource.find((x) => x.setting.startsWith('Turnover cap'))?.from === 'Nexa' ? ', from Nexa' : ', a stand-in until set in Nexa'}).${a.nexaSizingCheck ? ` ${esc(a.nexaSizingCheck.note)}` : ''}
+    </p>
     <div class="actions"><button class="btn ghost" id="l-safe">Try the largest safe loan</button><button class="btn" id="l-run">Run</button></div>
   </div>
   ${shapeCard()}
@@ -1188,16 +1138,6 @@ function shapeCard(): string {
     ${best.amount > 0 && (best.amount !== state!.loan.amount || best.tenorMonths !== state!.loan.tenorMonths) ? `<p style="margin:10px 0 0"><button class="btn ghost" id="l-shape">Try ${esc(best.label)}, ${sar(best.amount)}</button></p>` : ''}
     <p class="small">In bold, the shape chosen: of the shapes within 5% of the largest amount, the one whose worst futures go least far past the limit. Every shape keeps the bank’s rules: past the overdraft limit in no more than 1 future in 10, and debt cover at the bank’s floor. The last column is the conditional value at risk: in the worst tenth of futures, how far past the limit the account goes on average. Two shapes that allow the same amount are not equally safe if one goes much deeper. Tested on 171 true futures, the best shape lifted truly safe lending by 18%; the engine read the depth of the worst futures at about half the true figure, so treat that column as a floor.</p>
   </div>`;
-}
-
-/** The "largest safe loan" line in the draft design: the figure, what holds it back, and the cap's small print behind an "i". */
-function safeLoanNote(a: Analysis): string {
-  const sl = a.safeLoan;
-  if (!sl) return '';
-  const capFrom = a.settingsSource.find((x) => x.setting.startsWith('Turnover cap'))?.from === 'Nexa' ? 'from Nexa' : 'a stand-in until set in Nexa';
-  const cap = `Never more than ${sar(sl.turnoverCap)}: the bank's turnover cap, ${pct(Number(a.audit.assumptions.turnoverCapShare), 0)} of a year's money in (${capFrom}).${a.nexaSizingCheck ? ` ${a.nexaSizingCheck.note}` : ''}`;
-  return `<div class="safeline"><span class="lab">Largest safe loan</span><b>${sar(sl.amount)}</b>
-    ${sl.amount > 0 ? `<span class="pillg">${sar(sl.instalment)} a month</span>` : ''}<span class="pillg">held back by ${esc(sl.limitedBy)}</span>${infoDot('Loan size limit', cap)}</div>`;
 }
 
 function readLoan(): LoanScenario {
@@ -1645,7 +1585,7 @@ function viewChange(): string {
   const p = a.plan!;
   const chip = (name: string, before: string, after: string, how: string) =>
     `<span class="chip"${pointTip(name, [['Today', before], ['With the change', after], ['Measured on', how]])}>${esc(name)}: ${before} → <b>${after}</b></span>`;
-  const eff = (e?: { cashIn12Months: number; lowestCash13: number; probTrouble13: number; safeLoan: number }, b?: typeof e) => !e || !b ? '' : NEW_UI ? deltas(e, b, chance) : `<div class="chips">
+  const eff = (e?: { cashIn12Months: number; lowestCash13: number; probTrouble13: number; safeLoan: number }, b?: typeof e) => !e || !b ? '' : `<div class="chips">
     ${chip('Cash in 12 months', sar(b.cashIn12Months), sar(e.cashIn12Months), 'the same futures, run again with the change')}
     ${chip('Lowest cash, 13 weeks', sar(b.lowestCash13), sar(e.lowestCash13), 'the middle future, day by day')}
     ${chip('Chance of trouble', chance(b.probTrouble13), chance(e.probTrouble13), 'share of futures in trouble within 13 weeks')}
@@ -1750,18 +1690,17 @@ function wireTips(): void {
   window.addEventListener('resize', hideTip);
 }
 
-/** The address for a business: the draft design flag, if it is on, rides along. */
-const urlFor = (id: string) => `?b=${id}${NEW_UI ? '&ui=new' : ''}${lookParam()}`;
+/** The address for a business: the chosen look, if any, rides along. */
+const urlFor = (id: string) => `?b=${id}${lookParam()}`;
 
 // ---------- start
 async function start(): Promise<void> {
-  document.documentElement.dataset.ui = NEW_UI ? 'new' : 'classic';
   startWorker();
   mocks = (await (await fetch('data/index.json')).json()) as MockEntry[];
   const sel = $('#business') as HTMLSelectElement;
   let last: string | null = null;
   try { last = localStorage.getItem('bfm.last'); } catch { /* ignore */ }
-  await Promise.all([styleReady, lookReady]);
+  await lookReady;
   startLook();
   const first = await buildPicker(new URLSearchParams(location.search).get('b')?.split('?')[0] ?? last ?? mocks[0]!.id);
   sel.addEventListener('change', () => {
@@ -1787,7 +1726,6 @@ async function start(): Promise<void> {
   });
   onDesignChange(() => { if (tab !== 'manage') { if (askOn()) tab = 'stand'; render(); } });
   watchCharts();
-  if (NEW_UI) watchLayout($('#main'), () => stage($('#main')));
   window.addEventListener('scroll', () => $('.bar').classList.toggle('lifted', window.scrollY > 4), { passive: true });
   moveThumb();
   $('#tabs').addEventListener('scroll', fadeTabEdges, { passive: true });
